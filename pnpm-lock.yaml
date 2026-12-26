@@ -138,8 +138,8 @@ importers:
         specifier: 3.6.0
         version: 3.6.0
       usewebmcp:
-        specifier: 5.1.0
-        version: 5.1.0(react@19.2.4)
+        specifier: 7.1.2
+        version: 7.1.2(react@19.2.4)
       zod:
         specifier: 3.25.76
         version: 3.25.76
@@ -3971,8 +3971,8 @@ packages:
     peerDependencies:
       react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
 
-  usewebmcp@5.1.0:
-    resolution: {integrity: sha512-iyp0v9f3HmWmfXVzvQt3IG4/DNlrjXd0DWXKzc692KSveVaSO8en5aanQlLYACEU9AS1BLAobQi17A4+rRKLzg==}
+  usewebmcp@7.1.2:
+    resolution: {integrity: sha512-EuO6hBu1ac0KWrBQ2RnZVWUMAZN5kQHQNZHuM+0PWzPgRUO2EpcdUPpwR0NQXUfBXbKFl7ADMuyR3dAhgNu8DA==}
     engines: {node: '>=20'}
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
@@ -4066,6 +4066,9 @@ packages:
 
   webidl-conversions@3.0.1:
     resolution: {integrity: sha512-2JAn3z8AR6rjK8Sm8orRC0h/bcl/DqL7tRPdGZ4I1CjdF+EaMLmYxBHyXuKL849eucPFhvBoxMsflfOb8kxaeQ==}
+
+  webmcp-types@0.2.1:
+    resolution: {integrity: sha512-KhOslVjfP4Oy8QvRPrsSppxiBTs3NyLU2qFPR/IWdwtsxol/o5eOj5TZQf+DXLwmz1bTQ7AliRBAVxZS0MrJWg==}
 
   whatwg-url@5.0.0:
     resolution: {integrity: sha512-saE57nupxk6v3HY35+jzBwYa0rKSy0XR8JSxZPwgLr7ys0IBzhGviA1/TUGJLmSVqs8pb9AnvICXEuOHLprYTw==}
@@ -8221,11 +8224,10 @@ snapshots:
     dependencies:
       react: 19.2.4
 
-  usewebmcp@5.1.0(react@19.2.4):
+  usewebmcp@7.1.2(react@19.2.4):
     dependencies:
-      '@mcp-b/webmcp-polyfill': 5.1.0
-      '@mcp-b/webmcp-types': 5.1.0
       react: 19.2.4
+      webmcp-types: 0.2.1
 
   util-deprecate@1.0.2: {}
 
@@ -8319,6 +8321,8 @@ snapshots:
   web-streams-polyfill@4.0.0-beta.3: {}
 
   webidl-conversions@3.0.1: {}
+
+  webmcp-types@0.2.1: {}
 
   whatwg-url@5.0.0:
     dependencies:
