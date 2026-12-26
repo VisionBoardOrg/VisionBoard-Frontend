@@ -2,19 +2,19 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { PLAN_LIMITS } from "@/lib/plan-limits";
 import { prisma } from "@/lib/prisma";
-import OpenAI from "openai";
 import { z } from "zod";
 import { createHash } from "crypto";
 import { checkRateLimit } from "@/lib/rate-limit";
+import {
+  openrouter,
+  buildOpenRouterModelParams,
+  DEFAULT_OPENROUTER_TIMEOUT_MS,
+  isOpenRouterTimeoutError,
+  type OpenRouterChatParamsNonStreaming,
+} from "@/lib/ai/call-openrouter";
 
-const openrouter = new OpenAI({
-  baseURL: "https://openrouter.ai/api/v1",
-  apiKey: process.env.OPENROUTER_API_KEY,
-});
-
-const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || "meta-llama/llama-3.3-70b-instruct";
-/** Hard timeout for the AI call — prevents blocking a Node.js worker indefinitely */
-const AI_TIMEOUT_MS = 45_000;
+/** Hard timeout for the AI call — leaves headroom before Vercel's 15s maxDuration */
+const AI_TIMEOUT_MS = DEFAULT_OPENROUTER_TIMEOUT_MS;
 
 /** Hash a prompt string before logging — avoids storing raw business content verbatim. */
 function hashPrompt(input: string): string {
@@ -135,17 +135,17 @@ Today is ${new Date().toISOString().split("T")[0]}. Target date: ${targetDate ??
   request.signal.addEventListener("abort", handleClientAbort, { once: true });
 
   try {
-    const response = await openrouter.chat.completions.create(
-      {
-        model: OPENROUTER_MODEL,
-        max_tokens: 2500,
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userContent },
-        ],
-      },
-      { signal: controller.signal }
-    );
+    const params: OpenRouterChatParamsNonStreaming = {
+      ...buildOpenRouterModelParams(),
+      max_tokens: 2500,
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userContent },
+      ],
+    };
+    const response = await openrouter.chat.completions.create(params, {
+      signal: controller.signal,
+    });
 
     const raw = response.choices[0]?.message?.content ?? "";
 
@@ -203,7 +203,7 @@ Today is ${new Date().toISOString().split("T")[0]}. Target date: ${targetDate ??
 
     return NextResponse.json(result);
   } catch (err) {
-    const isTimeout = err instanceof Error && err.name === "AbortError";
+    const isTimeout = isOpenRouterTimeoutError(err);
     console.error("[api/ai/goal-deconstructor]", isTimeout ? "Request timed out" : err);
 
     // Refund the credit — the AI call failed so no value was delivered

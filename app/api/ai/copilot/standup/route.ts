@@ -2,17 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { PLAN_LIMITS } from "@/lib/plan-limits";
-import OpenAI from "openai";
 import { z } from "zod";
 import { createHash } from "crypto";
 import { checkRateLimit } from "@/lib/rate-limit";
-
-const openrouter = new OpenAI({
-  baseURL: "https://openrouter.ai/api/v1",
-  apiKey: process.env.OPENROUTER_API_KEY || process.env.OPENAI_API_KEY || "",
-});
-
-const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || "meta-llama/llama-3.3-70b-instruct";
+import {
+  openrouter,
+  buildOpenRouterModelParams,
+  DEFAULT_OPENROUTER_TIMEOUT_MS,
+  isOpenRouterTimeoutError,
+  type OpenRouterChatParamsNonStreaming,
+} from "@/lib/ai/call-openrouter";
 
 const schema = z.object({
   workspaceId: z.string(),
@@ -143,14 +142,22 @@ Structure with:
 
 Use bullet points, mention assignees, and format task citations as [[cite:task:id:Title]].`;
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), DEFAULT_OPENROUTER_TIMEOUT_MS);
+  const handleClientAbort = () => controller.abort();
+  request.signal.addEventListener("abort", handleClientAbort, { once: true });
+
   try {
-    const response = await openrouter.chat.completions.create({
-      model: OPENROUTER_MODEL,
+    const params: OpenRouterChatParamsNonStreaming = {
+      ...buildOpenRouterModelParams(),
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: promptInput },
       ],
       max_tokens: 1500,
+    };
+    const response = await openrouter.chat.completions.create(params, {
+      signal: controller.signal,
     });
 
     const standupText = response.choices[0]?.message?.content || "";
@@ -170,12 +177,19 @@ Use bullet points, mention assignees, and format task citations as [[cite:task:i
 
     return NextResponse.json({ standup: standupText, generatedAt: new Date().toISOString() });
   } catch (err) {
-    console.error("[standup] Error:", err);
+    const isTimeout = isOpenRouterTimeoutError(err);
+    console.error("[standup]", isTimeout ? "Request timed out" : "Error:", isTimeout ? "" : err);
     await prisma.user.update({
       where: { id: session.user.id },
       data: { aiCreditsUsed: { decrement: 1 } },
     }).catch(() => {});
 
-    return NextResponse.json({ error: "Failed to generate standup digest." }, { status: 500 });
+    return NextResponse.json(
+      { error: isTimeout ? "AI request timed out. Please try again." : "Failed to generate standup digest." },
+      { status: isTimeout ? 504 : 500 }
+    );
+  } finally {
+    clearTimeout(timeoutId);
+    request.signal.removeEventListener("abort", handleClientAbort);
   }
 }

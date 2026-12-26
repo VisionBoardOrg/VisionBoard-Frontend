@@ -1,9 +1,12 @@
 import OpenAI from "openai";
 
-// OpenRouter or OpenAI client
+// OpenRouter or OpenAI client — disable SDK retry backoff on serverless calls
+// because callers already fall back to local hash embeddings on failure.
 const openrouter = new OpenAI({
   baseURL: "https://openrouter.ai/api/v1",
   apiKey: process.env.OPENROUTER_API_KEY || process.env.OPENAI_API_KEY || "",
+  maxRetries: 0,
+  timeout: 5_000,
 });
 
 const EMBEDDING_MODEL = process.env.OPENROUTER_EMBEDDING_MODEL || "openai/text-embedding-3-small";

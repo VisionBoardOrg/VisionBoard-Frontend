@@ -11,6 +11,7 @@ import {
 } from "@/components/settings/WorkspaceRenameInline";
 import { InviteLinkSection } from "@/components/settings/InviteLinkSection";
 import { BillingSection } from "@/components/settings/BillingSection";
+import { WorkspaceDangerZone } from "@/components/settings/WorkspaceDangerZone";
 import { PLAN_LIMITS } from "@/lib/plan-limits";
 import { formatRoleLabel } from "@/lib/roles";
 import {
@@ -33,7 +34,7 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
   if (!session) redirect("/auth/login");
   const { id } = await params;
 
-  const [member, currentUser] = await Promise.all([
+  const [member, currentUser, membershipCount] = await Promise.all([
     prisma.workspaceMember.findUnique({
       where: { workspaceId_userId: { workspaceId: id, userId: session.user.id } },
       include: {
@@ -60,6 +61,9 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
     prisma.user.findUnique({
       where: { id: session.user.id },
       select: { id: true, aiCreditsUsed: true },
+    }),
+    prisma.workspaceMember.count({
+      where: { userId: session.user.id },
     }),
   ]);
   if (!member || !currentUser) redirect("/dashboard");
@@ -258,6 +262,15 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
         </div>
         <WorkspaceExportButton workspaceId={id} workspaceName={workspace.name} />
       </section>
+
+      {/* ── Danger Zone ── */}
+      <WorkspaceDangerZone
+        workspaceId={id}
+        workspaceName={workspace.name}
+        isOwner={isOwner}
+        memberCount={workspace.members.length}
+        otherWorkspaceCount={Math.max(0, membershipCount - 1)}
+      />
 
     </div>
   );

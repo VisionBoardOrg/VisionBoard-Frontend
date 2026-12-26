@@ -12,7 +12,7 @@ import {
   type DashboardView,
 } from "@/lib/roles";
 import {
-  Building2, Plus, Trash2, Pencil, Check, X, Loader2,
+  Building2, Plus, X, Loader2,
   Users, Target, FileText, Crown, ExternalLink, ChevronRight,
   AlertTriangle, LogOut, AlertCircle,
 } from "lucide-react";
@@ -68,11 +68,9 @@ export function WorkspacesClient({
   const router = useRouter();
   const { confirm: confirmDialog } = useConfirm();
   const newModalRef = useRef<HTMLDialogElement>(null);
-  const deleteModalRef = useRef<HTMLDialogElement>(null);
-  const deleteCancelRef = useRef<HTMLButtonElement>(null);
 
   const [workspaces, setWorkspaces] = useState(initialWorkspaces);
-  const [ownedCount, setOwnedCount] = useState(initialOwnedCount);
+  const ownedCount = initialOwnedCount;
   const [actionError, setActionError] = useState("");
 
   // ── New workspace modal ──
@@ -83,29 +81,12 @@ export function WorkspacesClient({
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
 
-  // ── Rename state (per workspace) ──
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [renameValue, setRenameValue] = useState("");
-  const [renameLoading, setRenameLoading] = useState(false);
-  const [renameError, setRenameError] = useState("");
-
-  // ── Delete confirmation ──
-  const [deleteId, setDeleteId] = useState<string | null>(null);
-  const [deleteLoading, setDeleteLoading] = useState(false);
-  const [deleteError, setDeleteError] = useState("");
-
   // ── Leave state ──
   const [leavingId, setLeavingId] = useState<string | null>(null);
 
   const atLimit = workspaceLimit !== null && ownedCount >= workspaceLimit;
 
   useModalA11y(newModalRef, () => { if (!creating) setShowNew(false); }, showNew);
-  useModalA11y(
-    deleteModalRef,
-    () => { if (!deleteLoading) { setDeleteId(null); setDeleteError(""); } },
-    Boolean(deleteId),
-    { initialFocusRef: deleteCancelRef }
-  );
 
   // ── Create workspace ──
   async function handleCreate(e: React.FormEvent) {
@@ -130,68 +111,6 @@ export function WorkspacesClient({
       setCreateError("Network error. Please try again.");
     } finally {
       setCreating(false);
-    }
-  }
-
-  // ── Rename workspace ──
-  function startRename(ws: WorkspaceItem) {
-    setRenamingId(ws.id);
-    setRenameValue(ws.name);
-    setRenameError("");
-  }
-
-  async function commitRename(id: string) {
-    if (!renameValue.trim() || renameLoading) return;
-    setRenameLoading(true);
-    setRenameError("");
-    try {
-      const res = await fetch(`/api/workspaces/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: renameValue.trim() }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setRenameError(data.error || "Rename failed.");
-      } else {
-        setWorkspaces((prev) =>
-          prev.map((w) => (w.id === id ? { ...w, name: data.workspace.name } : w))
-        );
-        setRenamingId(null);
-      }
-    } catch {
-      setRenameError("Network error. Please try again.");
-    } finally {
-      setRenameLoading(false);
-    }
-  }
-
-  // ── Delete workspace ──
-  async function handleDelete(id: string) {
-    if (deleteLoading) return;
-    setDeleteLoading(true);
-    setDeleteError("");
-    try {
-      const res = await fetch(`/api/workspaces/${id}`, { method: "DELETE" });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setDeleteError(data.error || "Failed to delete workspace. Please try again.");
-        return;
-      }
-
-      const deletedWs = workspaces.find((w) => w.id === id);
-      const remainingCount = workspaces.length - 1;
-      setWorkspaces((prev) => prev.filter((w) => w.id !== id));
-      if (deletedWs?.isOwner) {
-        setOwnedCount((c) => Math.max(0, c - 1));
-      }
-      setDeleteId(null);
-      if (remainingCount === 0) router.push("/onboarding");
-      else router.refresh();
-    } catch {
-      setDeleteError("Network error while deleting workspace. Please try again.");
-    } finally {
-      setDeleteLoading(false);
     }
   }
 
@@ -330,62 +249,7 @@ export function WorkspacesClient({
                     <Building2 size={18} className="text-blue" aria-hidden="true" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    {renamingId === ws.id ? (
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <label htmlFor={`rename-ws-${ws.id}`} className="sr-only">Workspace name</label>
-                          <input
-                            id={`rename-ws-${ws.id}`}
-                            value={renameValue}
-                            onChange={(e) => setRenameValue(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
-                                commitRename(ws.id);
-                              }
-                              if (e.key === "Escape") setRenamingId(null);
-                            }}
-                            autoFocus
-                            maxLength={80}
-                            className="flex-1 min-w-0 text-sm font-semibold text-ink border border-blue rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue/30"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => commitRename(ws.id)}
-                            disabled={renameLoading || !renameValue.trim()}
-                            aria-label="Save workspace name"
-                            className="p-1.5 rounded-lg bg-blue text-white hover:bg-blue-mid transition-colors disabled:opacity-50 cursor-pointer shrink-0"
-                          >
-                            {renameLoading ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Check size={13} aria-hidden="true" />}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setRenamingId(null)}
-                            aria-label="Cancel rename"
-                            className="p-1.5 rounded-lg text-slate hover:bg-offwhite transition-colors cursor-pointer shrink-0"
-                          >
-                            <X size={13} aria-hidden="true" />
-                          </button>
-                        </div>
-                        {renameError && <p role="alert" className="text-xs text-danger">{renameError}</p>}
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-2">
-                        <h2 className="font-semibold text-ink truncate">{ws.name}</h2>
-                        {(ws.isOwner || ws.role === "admin") && (
-                          <button
-                            type="button"
-                            onClick={() => startRename(ws)}
-                            className="shrink-0 p-1 rounded text-muted hover:text-ink hover:bg-offwhite transition-colors cursor-pointer"
-                            title="Rename workspace"
-                            aria-label={`Rename ${ws.name}`}
-                          >
-                            <Pencil size={12} aria-hidden="true" />
-                          </button>
-                        )}
-                      </div>
-                    )}
+                    <h2 className="font-semibold text-ink truncate">{ws.name}</h2>
                     <div className="flex items-center gap-2 mt-1 flex-wrap">
                       <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${PLAN_COLORS[ws.plan] ?? "bg-slate-100 text-slate-600"}`}>
                         {PLAN_NAMES[ws.plan] ?? ws.plan}
@@ -433,28 +297,20 @@ export function WorkspacesClient({
                   >
                     Settings
                   </Link>
-                  {ws.isOwner ? (
-                    <button
-                      type="button"
-                      onClick={() => { setDeleteError(""); setDeleteId(ws.id); }}
-                      className="p-2 rounded-xl text-muted hover:text-danger hover:bg-red-50 border border-border transition-colors cursor-pointer"
-                      title="Delete workspace"
-                      aria-label={`Delete ${ws.name}`}
-                    >
-                      <Trash2 size={14} aria-hidden="true" />
-                    </button>
-                  ) : (
+                  {!ws.isOwner && (
                     <button
                       type="button"
                       disabled={leavingId === ws.id}
-                      onClick={() => handleLeave(ws)}
-                      className="p-2 rounded-xl text-muted hover:text-warning hover:bg-amber-50 border border-border transition-colors disabled:opacity-50 cursor-pointer"
+                      onClick={() => void handleLeave(ws)}
                       title="Leave workspace"
                       aria-label={`Leave ${ws.name}`}
+                      className="min-w-8 min-h-8 flex items-center justify-center rounded-xl text-muted hover:text-amber-700 hover:bg-amber-50 border border-border transition-colors disabled:opacity-50"
                     >
-                      {leavingId === ws.id
-                        ? <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                        : <LogOut size={14} aria-hidden="true" />}
+                      {leavingId === ws.id ? (
+                        <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <LogOut size={14} aria-hidden="true" />
+                      )}
                     </button>
                   )}
                 </div>
@@ -565,53 +421,6 @@ export function WorkspacesClient({
         </dialog>
       )}
 
-      {/* ── Delete confirmation modal ── */}
-      {deleteId && (
-        <dialog
-          ref={deleteModalRef}
-          closedby="any"
-          aria-labelledby="delete-workspace-title"
-          className="m-auto bg-white rounded-2xl border border-border shadow-2xl w-[calc(100%-2rem)] max-w-sm p-6 space-y-4 backdrop:bg-black/40 backdrop:backdrop-blur-sm"
-        >
-          <div className="w-12 h-12 rounded-2xl bg-red-50 flex items-center justify-center mx-auto">
-              <Trash2 size={22} className="text-danger" aria-hidden="true" />
-            </div>
-            <div className="text-center">
-              <h1 id="delete-workspace-title" className="font-bold text-ink text-lg">Delete workspace?</h1>
-              <p className="text-sm text-slate mt-2">
-                This will permanently delete{" "}
-                <strong>{workspaces.find((w) => w.id === deleteId)?.name}</strong>{" "}
-                and all its goals, tasks, and documents. This cannot be undone.
-              </p>
-            </div>
-            {deleteError && (
-              <div role="alert" className="bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5 text-xs text-danger">
-                {deleteError}
-              </div>
-            )}
-            <div className="flex gap-3">
-              <button
-                ref={deleteCancelRef}
-                type="button"
-                autoFocus
-                onClick={() => { setDeleteId(null); setDeleteError(""); }}
-                disabled={deleteLoading}
-                className="flex-1 border border-border rounded-xl py-2.5 text-sm font-medium text-slate hover:bg-offwhite transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDelete(deleteId)}
-                disabled={deleteLoading}
-                className="flex-1 bg-danger text-white rounded-xl py-2.5 text-sm font-semibold hover:bg-red-600 transition-colors disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
-              >
-                {deleteLoading && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
-                {deleteLoading ? "Deleting…" : "Delete"}
-              </button>
-            </div>
-        </dialog>
-      )}
     </div>
   );
 }
