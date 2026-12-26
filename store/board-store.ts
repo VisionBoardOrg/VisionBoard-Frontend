@@ -6,6 +6,7 @@ interface BoardState {
   workspaceId: string | null;
   itemsById: Record<string, BoardItemFull>;
   itemOrder: string[];
+  milestoneIdToItemId: Record<string, string>;
   setItems: (items: BoardItemFull[]) => void;
   moveItem: (id: string, x: number, y: number) => void;
   addItem: (item: BoardItemFull) => void;
@@ -19,28 +20,38 @@ interface BoardState {
   getItem: (id: string) => BoardItemFull | undefined;
 }
 
+function getMilestoneId(item: BoardItemFull | undefined): string | null {
+  if (!item) return null;
+  return item.linkedMilestoneId ?? item.linkedMilestone?.id ?? null;
+}
+
 function itemsToRecord(items: BoardItemFull[]): {
   itemsById: Record<string, BoardItemFull>;
   itemOrder: string[];
+  milestoneIdToItemId: Record<string, string>;
 } {
   const itemsById: Record<string, BoardItemFull> = {};
   const itemOrder: string[] = new Array(items.length);
+  const milestoneIdToItemId: Record<string, string> = {};
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     itemsById[item.id] = item;
     itemOrder[i] = item.id;
+    const msId = getMilestoneId(item);
+    if (msId) milestoneIdToItemId[msId] = item.id;
   }
-  return { itemsById, itemOrder };
+  return { itemsById, itemOrder, milestoneIdToItemId };
 }
 
 export const useBoardStore = create<BoardState>((set, get) => ({
   workspaceId: null,
   itemsById: {},
   itemOrder: [],
+  milestoneIdToItemId: {},
 
   setItems: (items) => {
-    const { itemsById, itemOrder } = itemsToRecord(items);
-    set({ itemsById, itemOrder });
+    const { itemsById, itemOrder, milestoneIdToItemId } = itemsToRecord(items);
+    set({ itemsById, itemOrder, milestoneIdToItemId });
   },
 
   getAllItems: () => {
@@ -71,40 +82,78 @@ export const useBoardStore = create<BoardState>((set, get) => ({
 
   addItem: (item) =>
     set((state) => {
+      const prevMsId = getMilestoneId(state.itemsById[item.id]);
+      const nextMsId = getMilestoneId(item);
+      let nextMilestoneIndex = state.milestoneIdToItemId;
+      if (prevMsId !== nextMsId || (nextMsId && state.milestoneIdToItemId[nextMsId] !== item.id)) {
+        nextMilestoneIndex = { ...state.milestoneIdToItemId };
+        if (prevMsId && nextMilestoneIndex[prevMsId] === item.id) {
+          delete nextMilestoneIndex[prevMsId];
+        }
+        if (nextMsId) {
+          nextMilestoneIndex[nextMsId] = item.id;
+        }
+      }
       if (state.itemsById[item.id]) {
-        return { itemsById: { ...state.itemsById, [item.id]: item } };
+        return {
+          itemsById: { ...state.itemsById, [item.id]: item },
+          milestoneIdToItemId: nextMilestoneIndex,
+        };
       }
       return {
         itemsById: { ...state.itemsById, [item.id]: item },
         itemOrder: [...state.itemOrder, item.id],
+        milestoneIdToItemId: nextMilestoneIndex,
       };
     }),
 
   removeItem: (id) =>
     set((state) => {
+      const removed = state.itemsById[id];
       const nextItemsById = { ...state.itemsById };
       delete nextItemsById[id];
+      const msId = getMilestoneId(removed);
+      let nextMilestoneIndex = state.milestoneIdToItemId;
+      if (msId && state.milestoneIdToItemId[msId] === id) {
+        nextMilestoneIndex = { ...state.milestoneIdToItemId };
+        delete nextMilestoneIndex[msId];
+      }
       return {
         itemsById: nextItemsById,
         itemOrder: state.itemOrder.filter((i) => i !== id),
+        milestoneIdToItemId: nextMilestoneIndex,
       };
     }),
 
   replaceItemId: (tempId, realItem) =>
     set((state) => {
+      const oldTempItem = state.itemsById[tempId];
       const nextItemsById = { ...state.itemsById };
       delete nextItemsById[tempId];
       nextItemsById[realItem.id] = realItem;
       const nextItemOrder = state.itemOrder.map((id) => (id === tempId ? realItem.id : id));
-      if (!state.itemsById[tempId]) {
+      if (!oldTempItem) {
         // In case tempId wasn't in order, ensure realItem.id is appended
         if (!nextItemOrder.includes(realItem.id)) {
           nextItemOrder.push(realItem.id);
         }
       }
+      const oldMsId = getMilestoneId(oldTempItem);
+      const newMsId = getMilestoneId(realItem);
+      let nextMilestoneIndex = state.milestoneIdToItemId;
+      if (oldMsId || newMsId) {
+        nextMilestoneIndex = { ...state.milestoneIdToItemId };
+        if (oldMsId && nextMilestoneIndex[oldMsId] === tempId) {
+          delete nextMilestoneIndex[oldMsId];
+        }
+        if (newMsId) {
+          nextMilestoneIndex[newMsId] = realItem.id;
+        }
+      }
       return {
         itemsById: nextItemsById,
         itemOrder: nextItemOrder,
+        milestoneIdToItemId: nextMilestoneIndex,
       };
     }),
 
@@ -112,94 +161,94 @@ export const useBoardStore = create<BoardState>((set, get) => ({
     set((state) => {
       const existing = state.itemsById[id];
       if (!existing) return {};
+      const updated = { ...existing, ...updates };
+      let nextMilestoneIndex = state.milestoneIdToItemId;
+      if ("linkedMilestoneId" in updates || "linkedMilestone" in updates) {
+        const prevMsId = getMilestoneId(existing);
+        const nextMsId = getMilestoneId(updated);
+        if (prevMsId !== nextMsId) {
+          nextMilestoneIndex = { ...state.milestoneIdToItemId };
+          if (prevMsId && nextMilestoneIndex[prevMsId] === id) {
+            delete nextMilestoneIndex[prevMsId];
+          }
+          if (nextMsId) {
+            nextMilestoneIndex[nextMsId] = id;
+          }
+        }
+      }
       return {
         itemsById: {
           ...state.itemsById,
-          [id]: { ...existing, ...updates },
+          [id]: updated,
         },
+        milestoneIdToItemId: nextMilestoneIndex,
       };
     }),
 
   updateTaskInMilestone: (milestoneId, taskId, updates) =>
     set((state) => {
+      const boardItemId = state.milestoneIdToItemId[milestoneId];
+      if (!boardItemId) return {};
+      const item = state.itemsById[boardItemId];
+      if (!item?.linkedMilestone) return {};
+      const tasks = item.linkedMilestone.tasks ?? [];
       let changed = false;
-      const nextItemsById: Record<string, BoardItemFull> = { ...state.itemsById };
-      for (const id of state.itemOrder) {
-        const item = nextItemsById[id];
-        if (
-          item.linkedMilestoneId === milestoneId ||
-          item.linkedMilestone?.id === milestoneId
-        ) {
-          if (!item.linkedMilestone) continue;
-          const tasks = item.linkedMilestone.tasks ?? [];
-          const updatedTasks = tasks.map((task) => {
-            if (task.id === taskId) {
-              changed = true;
-              return { ...task, ...updates };
-            }
-            return task;
-          });
-          if (changed) {
-            nextItemsById[id] = {
-              ...item,
-              linkedMilestone: { ...item.linkedMilestone, tasks: updatedTasks },
-            };
-            break;
-          }
+      const updatedTasks = tasks.map((task) => {
+        if (task.id === taskId) {
+          changed = true;
+          return { ...task, ...updates };
         }
-      }
-      return changed ? { itemsById: nextItemsById } : {};
+        return task;
+      });
+      if (!changed) return {};
+      return {
+        itemsById: {
+          ...state.itemsById,
+          [boardItemId]: {
+            ...item,
+            linkedMilestone: { ...item.linkedMilestone, tasks: updatedTasks },
+          },
+        },
+      };
     }),
 
   removeTaskFromMilestone: (milestoneId, taskId) =>
     set((state) => {
-      let changed = false;
-      const nextItemsById: Record<string, BoardItemFull> = { ...state.itemsById };
-      for (const id of state.itemOrder) {
-        const item = nextItemsById[id];
-        if (
-          item.linkedMilestoneId === milestoneId ||
-          item.linkedMilestone?.id === milestoneId
-        ) {
-          if (!item.linkedMilestone) continue;
-          const tasks = item.linkedMilestone.tasks ?? [];
-          const updatedTasks = tasks.filter((task) => task.id !== taskId);
-          if (updatedTasks.length !== tasks.length) {
-            changed = true;
-            nextItemsById[id] = {
-              ...item,
-              linkedMilestone: { ...item.linkedMilestone, tasks: updatedTasks },
-            };
-            break;
-          }
-        }
-      }
-      return changed ? { itemsById: nextItemsById } : {};
+      const boardItemId = state.milestoneIdToItemId[milestoneId];
+      if (!boardItemId) return {};
+      const item = state.itemsById[boardItemId];
+      if (!item?.linkedMilestone) return {};
+      const tasks = item.linkedMilestone.tasks ?? [];
+      const updatedTasks = tasks.filter((task) => task.id !== taskId);
+      if (updatedTasks.length === tasks.length) return {};
+      return {
+        itemsById: {
+          ...state.itemsById,
+          [boardItemId]: {
+            ...item,
+            linkedMilestone: { ...item.linkedMilestone, tasks: updatedTasks },
+          },
+        },
+      };
     }),
 
   addTaskToMilestone: (milestoneId, task) =>
     set((state) => {
-      let changed = false;
-      const nextItemsById: Record<string, BoardItemFull> = { ...state.itemsById };
-      for (const id of state.itemOrder) {
-        const item = nextItemsById[id];
-        if (
-          item.linkedMilestoneId === milestoneId ||
-          item.linkedMilestone?.id === milestoneId
-        ) {
-          if (!item.linkedMilestone) continue;
-          const tasks = item.linkedMilestone.tasks ?? [];
-          if (!tasks.some((t) => t.id === task.id)) {
-            changed = true;
-            nextItemsById[id] = {
-              ...item,
-              linkedMilestone: { ...item.linkedMilestone, tasks: [...tasks, task] },
-            };
-            break;
-          }
-        }
-      }
-      return changed ? { itemsById: nextItemsById } : {};
+      const boardItemId = state.milestoneIdToItemId[milestoneId];
+      if (!boardItemId) return {};
+      const item = state.itemsById[boardItemId];
+      if (!item?.linkedMilestone) return {};
+      const tasks = item.linkedMilestone.tasks ?? [];
+      if (tasks.some((t) => t.id === task.id)) return {};
+      return {
+        itemsById: {
+          ...state.itemsById,
+          [boardItemId]: {
+            ...item,
+            linkedMilestone: { ...item.linkedMilestone, tasks: [...tasks, task] },
+          },
+        },
+      };
     }),
 }));
 
@@ -244,8 +293,8 @@ export function useBoard(workspaceId: string, initialItems: BoardItemFull[]) {
     // Only (re-)hydrate when the workspace actually changes — never on
     // parent re-renders that produce a new initialItems array reference.
     if (useBoardStore.getState().workspaceId !== workspaceId) {
-      const { itemsById: ibi, itemOrder: io } = itemsToRecord(seedRef.current);
-      useBoardStore.setState({ workspaceId, itemsById: ibi, itemOrder: io });
+      const { itemsById: ibi, itemOrder: io, milestoneIdToItemId: msIdx } = itemsToRecord(seedRef.current);
+      useBoardStore.setState({ workspaceId, itemsById: ibi, itemOrder: io, milestoneIdToItemId: msIdx });
     }
   }, [workspaceId]);
 

@@ -11,6 +11,13 @@ const openrouter = new OpenAI({
 
 const EMBEDDING_MODEL = process.env.OPENROUTER_EMBEDDING_MODEL || "openai/text-embedding-3-small";
 const EMBEDDING_DIM = 1536;
+let warnedMissingApiKey = false;
+
+function warnFallbackOnce(): void {
+  if (warnedMissingApiKey) return;
+  warnedMissingApiKey = true;
+  console.warn("[embeddings] No API key configured — using local hash fallback embeddings; semantic search quality will be degraded.");
+}
 
 /**
  * Calculates cosine similarity between two vector arrays.
@@ -85,6 +92,7 @@ export async function generateEmbedding(text: string): Promise<number[]> {
 
   const apiKey = process.env.OPENROUTER_API_KEY || process.env.OPENAI_API_KEY;
   if (!apiKey || apiKey.includes("sk-or-...") || apiKey.includes("replace_")) {
+    warnFallbackOnce();
     return createFallbackEmbedding(clean);
   }
 
@@ -113,6 +121,7 @@ export async function generateBatchEmbeddings(texts: string[]): Promise<number[]
 
   const apiKey = process.env.OPENROUTER_API_KEY || process.env.OPENAI_API_KEY;
   if (!apiKey || apiKey.includes("sk-or-...") || apiKey.includes("replace_")) {
+    warnFallbackOnce();
     return texts.map((t) => createFallbackEmbedding(t));
   }
 

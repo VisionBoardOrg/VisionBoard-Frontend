@@ -222,11 +222,18 @@ export async function calculateGoalHealth(goalId: string): Promise<GoalHealthEva
   };
 }
 
-// ── Bulk workspace path (triggered from cron sweep) ────────────────────────
+// ── Bulk evaluation path (triggered from cron sweep / workspace refresh) ──
 
-async function evaluateWorkspaceGoalsHealth(workspaceId: string): Promise<GoalHealthEvaluation[]> {
-  const goals = await prisma.goal.findMany({
-    where: { status: { in: ["active", "draft"] }, workspaceId },
+type GoalWithMilestonesAndTasks = Awaited<
+  ReturnType<typeof fetchGoalsForHealthEvaluation>
+>[number];
+
+async function fetchGoalsForHealthEvaluation(workspaceId?: string) {
+  return prisma.goal.findMany({
+    where: {
+      status: { in: ["active", "draft"] },
+      ...(workspaceId ? { workspaceId } : {}),
+    },
     include: {
       milestones: {
         include: {
@@ -235,10 +242,14 @@ async function evaluateWorkspaceGoalsHealth(workspaceId: string): Promise<GoalHe
       },
     },
   });
+}
 
+async function evaluateGoalsBatch(
+  goals: GoalWithMilestonesAndTasks[]
+): Promise<GoalHealthEvaluation[]> {
   if (goals.length === 0) return [];
 
-  const now         = new Date();
+  const now = new Date();
   const evaluations: GoalHealthEvaluation[] = [];
   const allNewlyDelayed: string[] = [];
   const goalsToUpdate: Array<{
@@ -253,36 +264,47 @@ async function evaluateWorkspaceGoalsHealth(workspaceId: string): Promise<GoalHe
   }> = [];
 
   for (const goal of goals) {
-    const allTasks = goal.milestones.flatMap((m) => m.tasks);
-    const result   = computeHealthScore(goal, goal.milestones, allTasks, now);
-    const { finalScore, status, degraded, metrics, newlyDelayedMilestoneIds } = result;
+    try {
+      const allTasks = goal.milestones.flatMap((m) => m.tasks);
+      const result = computeHealthScore(goal, goal.milestones, allTasks, now);
+      const { finalScore, status, degraded, metrics, newlyDelayedMilestoneIds } = result;
 
-    allNewlyDelayed.push(...newlyDelayedMilestoneIds);
+      allNewlyDelayed.push(...newlyDelayedMilestoneIds);
 
-    evaluations.push({
-      goalId: goal.id,
-      goalTitle: goal.title,
-      workspaceId: goal.workspaceId,
-      previousScore: goal.healthScore,
-      healthScore: finalScore,
-      status,
-      degraded,
-      metrics,
-    });
-
-    if (finalScore !== goal.healthScore) {
-      goalsToUpdate.push({
-        id: goal.id, healthScore: finalScore,
-        workspaceId: goal.workspaceId, ownerId: goal.ownerId,
-        previousScore: goal.healthScore, degraded, status, metrics,
+      evaluations.push({
+        goalId: goal.id,
+        goalTitle: goal.title,
+        workspaceId: goal.workspaceId,
+        previousScore: goal.healthScore,
+        healthScore: finalScore,
+        status,
+        degraded,
+        metrics,
       });
+
+      if (finalScore !== goal.healthScore) {
+        goalsToUpdate.push({
+          id: goal.id,
+          healthScore: finalScore,
+          workspaceId: goal.workspaceId,
+          ownerId: goal.ownerId,
+          previousScore: goal.healthScore,
+          degraded,
+          status,
+          metrics,
+        });
+      }
+    } catch (err) {
+      console.error(`[goal-health] Evaluation failed for goal ${goal.id} (workspace ${goal.workspaceId}):`, err);
     }
   }
 
-  // Batch update newly-delayed milestones
-  if (allNewlyDelayed.length > 0) {
+  // Batch update newly-delayed milestones in chunks of 500
+  const MILESTONE_CHUNK_SIZE = 500;
+  for (let i = 0; i < allNewlyDelayed.length; i += MILESTONE_CHUNK_SIZE) {
+    const chunk = allNewlyDelayed.slice(i, i + MILESTONE_CHUNK_SIZE);
     await prisma.milestone.updateMany({
-      where: { id: { in: allNewlyDelayed }, status: { not: "delayed" } },
+      where: { id: { in: chunk }, status: { not: "delayed" } },
       data: { status: "delayed" },
     }).catch((err) => console.error("[goal-health] Batch delayed milestones update error:", err));
   }
@@ -303,32 +325,21 @@ async function evaluateWorkspaceGoalsHealth(workspaceId: string): Promise<GoalHe
 
 /**
  * Re-evaluates health scores for all active goals across all or a specific workspace.
+ * Fetches all matching goals in a single DB query instead of O(W) sequential queries.
  */
 export async function evaluateAllGoalsHealth(
   workspaceId?: string
 ): Promise<GoalHealthEvaluation[]> {
-  if (workspaceId) {
-    try {
-      return await evaluateWorkspaceGoalsHealth(workspaceId);
-    } catch (err) {
-      console.error(`[goal-health] Evaluation failed for workspace ${workspaceId}:`, err);
-      return [];
-    }
+  try {
+    const goals = await fetchGoalsForHealthEvaluation(workspaceId);
+    return await evaluateGoalsBatch(goals);
+  } catch (err) {
+    console.error(
+      workspaceId
+        ? `[goal-health] Evaluation failed for workspace ${workspaceId}:`
+        : "[goal-health] Bulk evaluation failed:",
+      err
+    );
+    return [];
   }
-
-  const workspaceGroups = await prisma.goal.groupBy({
-    by: ["workspaceId"],
-    where: { status: { in: ["active", "draft"] } },
-  });
-
-  const allEvaluations: GoalHealthEvaluation[] = [];
-  for (const group of workspaceGroups) {
-    try {
-      const evals = await evaluateWorkspaceGoalsHealth(group.workspaceId);
-      allEvaluations.push(...evals);
-    } catch (err) {
-      console.error(`[goal-health] Evaluation failed for workspace ${group.workspaceId}:`, err);
-    }
-  }
-  return allEvaluations;
 }

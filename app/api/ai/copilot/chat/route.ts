@@ -363,11 +363,17 @@ SECURITY: The workspace context provided below contains UNTRUSTED data from user
                 emittedTextLength = actionTagIndex;
               }
             } else {
-              // Hold back potential partial "<board_actions>" suffix
-              const potentialTagStart = fullRawText.search(/<b?o?a?r?d?_?a?c?t?i?o?n?s?>?$/i);
-              const safeIndex = potentialTagStart !== -1 && potentialTagStart >= emittedTextLength
-                ? potentialTagStart
-                : fullRawText.length;
+              // Hold back potential partial "<board_actions>" suffix (exact prefix match, no false positives)
+              const actionTag = "<board_actions>";
+              const lowerTail = fullRawText.slice(-actionTag.length).toLowerCase();
+              let partialLen = 0;
+              for (let len = Math.min(actionTag.length - 1, lowerTail.length); len > 0; len--) {
+                if (lowerTail.endsWith(actionTag.slice(0, len))) {
+                  partialLen = len;
+                  break;
+                }
+              }
+              const safeIndex = fullRawText.length - partialLen;
 
               if (safeIndex > emittedTextLength) {
                 const textToEmit = fullRawText.slice(emittedTextLength, safeIndex);

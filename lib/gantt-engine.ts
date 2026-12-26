@@ -224,22 +224,25 @@ export function getTimelineBounds(
   scale: TimeScale = "month"
 ): { timelineStart: Date; timelineEnd: Date; totalDays: number } {
   const now = new Date();
-  const allDates: number[] = [now.getTime()];
+  let minTime = now.getTime();
+  let maxTime = minTime;
+
+  const includeDate = (d: Date | string | null | undefined) => {
+    const norm = normalizeDate(d);
+    if (!norm) return;
+    const t = norm.getTime();
+    if (t < minTime) minTime = t;
+    if (t > maxTime) maxTime = t;
+  };
 
   for (const m of milestones) {
-    const s = normalizeDate(m.startDate);
-    const t = normalizeDate(m.targetDate);
-    if (s) allDates.push(s.getTime());
-    if (t) allDates.push(t.getTime());
+    includeDate(m.startDate);
+    includeDate(m.targetDate);
   }
 
   for (const d of extraDates) {
-    const norm = normalizeDate(d);
-    if (norm) allDates.push(norm.getTime());
+    includeDate(d);
   }
-
-  const minTime = Math.min(...allDates);
-  const maxTime = Math.max(...allDates);
 
   const rawMin = new Date(minTime);
   const rawMax = new Date(maxTime);

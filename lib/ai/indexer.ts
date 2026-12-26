@@ -349,12 +349,13 @@ export async function indexWorkspace(workspaceId: string) {
 
   const embeddings = await generateBatchEmbeddings(rawChunks.map((c) => c.content));
 
-  // Replace old embeddings atomically: delete first, then chunked insert
-  await prisma.workspaceEmbedding.deleteMany({ where: { workspaceId } });
-  const ids = await bulkInsertChunks(rawChunks, embeddings);
-
-  // Populate native vector column (no-op pre-migration)
-  await syncVectorColumns(ids, embeddings);
+  // Insert new chunks first (fresh UUIDs), sync pgvector, then remove old rows
+  // so concurrent searches never see an empty index and failed inserts don't wipe it.
+  const newIds = await bulkInsertChunks(rawChunks, embeddings);
+  await syncVectorColumns(newIds, embeddings);
+  await prisma.workspaceEmbedding.deleteMany({
+    where: { workspaceId, id: { notIn: newIds } },
+  });
 
   invalidateStatsCache(workspaceId);
 
@@ -378,8 +379,6 @@ export async function indexSingleEntity(
   entityType: "document" | "goal" | "milestone" | "task",
   entityId: string
 ) {
-  await prisma.workspaceEmbedding.deleteMany({ where: { workspaceId, entityId } });
-
   let chunks: RawChunk[] = [];
 
   if (entityType === "document") {
@@ -392,14 +391,20 @@ export async function indexSingleEntity(
         linkedTask: { select: { title: true } },
       },
     });
-    if (!doc) return;
+    if (!doc) {
+      await prisma.workspaceEmbedding.deleteMany({ where: { workspaceId, entityId } });
+      return;
+    }
     chunks = chunksForDocument(doc, workspaceId);
   } else if (entityType === "goal") {
     const g = await prisma.goal.findUnique({
       where: { id: entityId },
       include: { milestones: { select: { title: true, status: true, targetDate: true } } },
     });
-    if (!g) return;
+    if (!g) {
+      await prisma.workspaceEmbedding.deleteMany({ where: { workspaceId, entityId } });
+      return;
+    }
     chunks = chunksForGoal(g, workspaceId);
   } else if (entityType === "milestone") {
     const m = await prisma.milestone.findUnique({
@@ -409,7 +414,10 @@ export async function indexSingleEntity(
         tasks: { select: { title: true, status: true, priority: true } },
       },
     });
-    if (!m) return;
+    if (!m) {
+      await prisma.workspaceEmbedding.deleteMany({ where: { workspaceId, entityId } });
+      return;
+    }
     chunks = chunksForMilestone(m, workspaceId);
   } else if (entityType === "task") {
     const t = await prisma.task.findUnique({
@@ -424,15 +432,24 @@ export async function indexSingleEntity(
         },
       },
     });
-    if (!t) return;
+    if (!t) {
+      await prisma.workspaceEmbedding.deleteMany({ where: { workspaceId, entityId } });
+      return;
+    }
     chunks = chunksForTask(t, workspaceId);
   }
 
-  if (chunks.length === 0) return;
+  if (chunks.length === 0) {
+    await prisma.workspaceEmbedding.deleteMany({ where: { workspaceId, entityId } });
+    return;
+  }
 
   const embeddings = await generateBatchEmbeddings(chunks.map((c) => c.content));
-  const ids = await bulkInsertChunks(chunks, embeddings);
-  await syncVectorColumns(ids, embeddings);
+  const newIds = await bulkInsertChunks(chunks, embeddings);
+  await syncVectorColumns(newIds, embeddings);
+  await prisma.workspaceEmbedding.deleteMany({
+    where: { workspaceId, entityId, id: { notIn: newIds } },
+  });
 
   invalidateStatsCache(workspaceId);
 }

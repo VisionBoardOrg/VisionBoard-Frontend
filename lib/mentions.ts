@@ -69,42 +69,60 @@ export async function resolveMentions(
     },
   });
 
+  // Pre-normalize workspace members once (O(m)) so handle matching is O(1) per handle.
+  type MemberUser = ResolvedMention["user"];
+  const byNormEmailPrefix = new Map<string, MemberUser>();
+  const byNormName = new Map<string, MemberUser>();
+  const byNormFirstName = new Map<string, MemberUser>();
+  const byExactEmailPrefix = new Map<string, MemberUser>();
+
+  for (const member of members) {
+    const user = member.user;
+    if (!user) continue;
+
+    const emailPrefix = user.email ? user.email.split("@")[0].toLowerCase() : "";
+    const normEmailPrefix = normalizeForMatch(emailPrefix);
+    const normName = user.name ? normalizeForMatch(user.name) : "";
+    const firstName = user.name ? user.name.split(" ")[0] : "";
+    const normFirstName = normalizeForMatch(firstName);
+
+    const entry: MemberUser = {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      image: user.image,
+    };
+
+    if (emailPrefix && !byExactEmailPrefix.has(emailPrefix)) {
+      byExactEmailPrefix.set(emailPrefix, entry);
+    }
+    if (normEmailPrefix && !byNormEmailPrefix.has(normEmailPrefix)) {
+      byNormEmailPrefix.set(normEmailPrefix, entry);
+    }
+    if (normName && !byNormName.has(normName)) {
+      byNormName.set(normName, entry);
+    }
+    if (normFirstName.length >= 3 && !byNormFirstName.has(normFirstName)) {
+      byNormFirstName.set(normFirstName, entry);
+    }
+  }
+
   const resolved: ResolvedMention[] = [];
   const matchedUserIds = new Set<string>();
 
   for (const handle of handles) {
+    const lowerHandle = handle.toLowerCase();
     const normHandle = normalizeForMatch(handle);
 
-    for (const member of members) {
-      const user = member.user;
-      if (!user) continue;
+    const matchedUser =
+      byNormEmailPrefix.get(normHandle) ??
+      byNormName.get(normHandle) ??
+      byNormFirstName.get(normHandle) ??
+      byExactEmailPrefix.get(lowerHandle);
 
-      const emailPrefix = user.email ? user.email.split("@")[0].toLowerCase() : "";
-      const normEmailPrefix = normalizeForMatch(emailPrefix);
-      const name = user.name ? user.name.toLowerCase() : "";
-      const normName = normalizeForMatch(name);
-      const firstName = user.name ? user.name.split(" ")[0].toLowerCase() : "";
-      const normFirstName = normalizeForMatch(firstName);
-
-      const isMatch =
-        normHandle === normEmailPrefix ||
-        normHandle === normName ||
-        (normHandle === normFirstName && normFirstName.length >= 3) ||
-        handle.toLowerCase() === emailPrefix;
-
-      if (isMatch && !matchedUserIds.has(user.id)) {
-        matchedUserIds.add(user.id);
-        resolved.push({
-          handle,
-          user: {
-            id: user.id,
-            name: user.name,
-            email: user.email,
-            image: user.image,
-          },
-        });
-        break;
-      }
+    if (matchedUser && !matchedUserIds.has(matchedUser.id)) {
+      matchedUserIds.add(matchedUser.id);
+      resolved.push({ handle, user: matchedUser });
     }
   }
 
