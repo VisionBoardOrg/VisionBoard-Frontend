@@ -19,7 +19,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
+import { auth, invalidateAuthCache } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
@@ -27,10 +27,28 @@ import { sendVerificationEmail } from "@/lib/email-verification";
 import { sendEmailChangeAlertEmail } from "@/lib/email-change-alert";
 import { syncUserToResend, removeUserFromResend } from "@/lib/resend-sync";
 
+const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+
+const imageFieldSchema = z
+  .string()
+  .max(200_000, "Avatar image must be smaller than 150 KB.")
+  .refine(
+    (val) => {
+      if (SAFE_DATA_IMAGE_RE.test(val)) return true;
+      try {
+        const u = new URL(val);
+        return (u.protocol === "https:" || u.protocol === "http:") && val.length <= 500;
+      } catch {
+        return false;
+      }
+    },
+    { message: "Please provide a valid image upload or HTTPS image URL." }
+  );
+
 const patchSchema = z.object({
   name:            z.string().min(1).max(100).trim().optional(),
   email:           z.string().trim().toLowerCase().pipe(z.string().email().max(255)).optional(),
-  image:           z.string().url().max(500).nullable().optional(),
+  image:           imageFieldSchema.nullable().optional(),
   currentPassword: z.string().min(1).optional(),
 });
 
@@ -131,6 +149,7 @@ export async function PATCH(request: NextRequest) {
         console.error("[profile PATCH] Post-email-change background dispatch failed:", err)
       );
 
+      invalidateAuthCache(session.user.id);
       return NextResponse.json({ user: updated, emailVerificationSent: true });
     }
     // If email === currentUser.email, it's a no-op change — fall through to
@@ -158,5 +177,6 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
+  invalidateAuthCache(session.user.id);
   return NextResponse.json({ user: updated });
 }

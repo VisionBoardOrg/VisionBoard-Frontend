@@ -12,10 +12,14 @@ import { prisma } from "@/lib/prisma";
 import { Prisma, type NotificationType } from "@prisma/client";
 import crypto from "crypto";
 
+export type DigestFrequency = "instant" | "daily" | "weekly";
+
 export interface UserPreferencesDTO {
   id: string;
   userId: string;
   emailEnabled: boolean;
+  inAppEnabled: boolean;
+  digestFrequency: DigestFrequency;
   tasks: boolean;
   mentions: boolean;
   comments: boolean;
@@ -28,6 +32,14 @@ export interface UserPreferencesDTO {
   // tokens are always generated in-app and only their SHA-256 hash is kept.
   unsubscribeToken: string;
   unsubscribeKeyHash: string | null;
+}
+
+function normalizeDigestFrequency(
+  freq: string | null | undefined
+): DigestFrequency {
+  return freq === "daily" || freq === "weekly" || freq === "instant"
+    ? freq
+    : "instant";
 }
 
 export type NotificationCategory =
@@ -114,6 +126,8 @@ export async function getUserNotificationPreferences(
           id: migrated.id,
           userId: migrated.userId,
           emailEnabled: migrated.emailEnabled,
+          inAppEnabled: migrated.inAppEnabled ?? true,
+          digestFrequency: normalizeDigestFrequency(migrated.digestFrequency),
           tasks: migrated.tasks,
           mentions: migrated.mentions,
           comments: migrated.comments,
@@ -134,6 +148,8 @@ export async function getUserNotificationPreferences(
             id: retry.id,
             userId: retry.userId,
             emailEnabled: retry.emailEnabled,
+            inAppEnabled: retry.inAppEnabled ?? true,
+            digestFrequency: normalizeDigestFrequency(retry.digestFrequency),
             tasks: retry.tasks,
             mentions: retry.mentions,
             comments: retry.comments,
@@ -151,6 +167,8 @@ export async function getUserNotificationPreferences(
       id: existing.id,
       userId: existing.userId,
       emailEnabled: existing.emailEnabled,
+      inAppEnabled: existing.inAppEnabled ?? true,
+      digestFrequency: normalizeDigestFrequency(existing.digestFrequency),
       tasks: existing.tasks,
       mentions: existing.mentions,
       comments: existing.comments,
@@ -191,6 +209,8 @@ export async function getUserNotificationPreferences(
       id: created.id,
       userId: created.userId,
       emailEnabled: created.emailEnabled,
+      inAppEnabled: created.inAppEnabled ?? true,
+      digestFrequency: normalizeDigestFrequency(created.digestFrequency),
       tasks: created.tasks,
       mentions: created.mentions,
       comments: created.comments,
@@ -270,6 +290,8 @@ export async function updateUserNotificationPreferences(
   userId: string,
   updates: Partial<{
     emailEnabled: boolean;
+    inAppEnabled: boolean;
+    digestFrequency: DigestFrequency;
     tasks: boolean;
     mentions: boolean;
     comments: boolean;
@@ -299,6 +321,8 @@ export async function updateUserNotificationPreferences(
     create: {
       userId,
       emailEnabled: updates.emailEnabled ?? true,
+      inAppEnabled: updates.inAppEnabled ?? true,
+      digestFrequency: updates.digestFrequency ?? "instant",
       tasks: updates.tasks ?? true,
       mentions: updates.mentions ?? true,
       comments: updates.comments ?? true,
@@ -326,6 +350,8 @@ export async function updateUserNotificationPreferences(
     id: result.id,
     userId: result.userId,
     emailEnabled: result.emailEnabled,
+    inAppEnabled: result.inAppEnabled ?? true,
+    digestFrequency: normalizeDigestFrequency(result.digestFrequency),
     tasks: result.tasks,
     mentions: result.mentions,
     comments: result.comments,
@@ -383,6 +409,8 @@ export async function unsubscribeByToken(
       id: updated.id,
       userId: updated.userId,
       emailEnabled: updated.emailEnabled,
+      inAppEnabled: updated.inAppEnabled ?? true,
+      digestFrequency: normalizeDigestFrequency(updated.digestFrequency),
       tasks: updated.tasks,
       mentions: updated.mentions,
       comments: updated.comments,

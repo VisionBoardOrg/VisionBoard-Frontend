@@ -46,6 +46,8 @@ interface InteractiveGanttProps {
   showBaseline: boolean;
   filterStatus?: string;
   searchQuery?: string;
+  collapseSignal?: { collapsed: boolean; seq: number };
+  fitAllSeq?: number;
   initialSelectedMilestoneId?: string;
   onRefreshData?: () => void;
   onAddMilestoneClick?: (goalId: string) => void;
@@ -63,7 +65,9 @@ interface DragState {
 
 const ROW_HEIGHT = 44;
 const GOAL_HEADER_HEIGHT = 42;
-const SIDEBAR_WIDTH = 260;
+const DEFAULT_SIDEBAR_WIDTH = 300;
+const MIN_SIDEBAR_WIDTH = 220;
+const MAX_SIDEBAR_WIDTH = 520;
 
 const STATUS_THEMES: Record<
   string,
@@ -107,16 +111,28 @@ export function InteractiveGantt({
   showBaseline,
   filterStatus,
   searchQuery = "",
+  collapseSignal,
+  fitAllSeq = 0,
   initialSelectedMilestoneId,
   onRefreshData,
   onAddMilestoneClick,
 }: InteractiveGanttProps) {
   const { toast } = useToast();
   const [goals, setGoals] = useState<GoalGroup[]>(initialGoals);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(DEFAULT_SIDEBAR_WIDTH);
+  const isResizingSidebarRef = useRef(false);
 
   useEffect(() => {
     setGoals(initialGoals);
   }, [initialGoals]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const saved = Number(window.localStorage.getItem("vb_roadmap_sidebar_w"));
+    if (Number.isFinite(saved) && saved >= MIN_SIDEBAR_WIDTH && saved <= MAX_SIDEBAR_WIDTH) {
+      setSidebarWidth(saved);
+    }
+  }, []);
 
   const [collapsedGoals, setCollapsedGoals] = useState<Set<string>>(new Set());
   const [selectedMilestoneId, setSelectedMilestoneId] = useState<string | null>(null);
@@ -286,6 +302,68 @@ export function InteractiveGantt({
     }
   }, [todayPixel]);
 
+  // Respond to external Collapse all / Expand all trigger
+  useEffect(() => {
+    if (!collapseSignal || collapseSignal.seq === 0) return;
+    if (collapseSignal.collapsed) {
+      setCollapsedGoals(new Set(goals.map((g) => g.id)));
+    } else {
+      setCollapsedGoals(new Set());
+    }
+  }, [collapseSignal, goals]);
+
+  // Respond to external "Fit all" trigger — scroll to earliest milestone
+  useEffect(() => {
+    if (!fitAllSeq || !scrollableTimelineRef.current) return;
+    if (allMilestones.length === 0) {
+      scrollToToday();
+      return;
+    }
+    let earliest: Date | null = null;
+    for (const m of allMilestones) {
+      const d = normalizeDate(m.startDate) || normalizeDate(m.targetDate);
+      if (d && (!earliest || d < earliest)) earliest = d;
+    }
+    if (earliest) {
+      const px = dateToPixel(earliest, timelineStart, timeScale);
+      scrollableTimelineRef.current.scrollTo({
+        left: Math.max(0, px - 36),
+        behavior: "smooth",
+      });
+    }
+  }, [fitAllSeq, allMilestones, timelineStart, timeScale, scrollToToday]);
+
+  function startSidebarResize(e: React.PointerEvent<HTMLDivElement>) {
+    e.preventDefault();
+    isResizingSidebarRef.current = true;
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+
+    const onMove = (ev: PointerEvent) => {
+      if (!isResizingSidebarRef.current) return;
+      const next = Math.min(
+        MAX_SIDEBAR_WIDTH,
+        Math.max(MIN_SIDEBAR_WIDTH, startWidth + (ev.clientX - startX))
+      );
+      setSidebarWidth(next);
+    };
+    const onUp = (ev: PointerEvent) => {
+      isResizingSidebarRef.current = false;
+      const finalW = Math.min(
+        MAX_SIDEBAR_WIDTH,
+        Math.max(MIN_SIDEBAR_WIDTH, startWidth + (ev.clientX - startX))
+      );
+      try {
+        window.localStorage.setItem("vb_roadmap_sidebar_w", String(finalW));
+      } catch {
+        // Ignore storage errors
+      }
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }
   // Initial scroll to today on mount
   useEffect(() => {
     scrollToToday();
@@ -720,8 +798,11 @@ export function InteractiveGantt({
                     <span className="font-bold text-ink text-xs truncate">{goal.title}</span>
                   </button>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-[10px] font-semibold text-muted bg-white border border-border px-1.5 py-0.5 rounded-md">
-                      {progressPct}%
+                    <span
+                      title={`${completedCount} of ${goal.milestones.length} milestones completed`}
+                      className="text-[10px] font-semibold text-muted bg-white border border-border px-1.5 py-0.5 rounded-md"
+                    >
+                      {progressPct}% milestones
                     </span>
                     {onAddMilestoneClick && (
                       <button
@@ -811,10 +892,10 @@ export function InteractiveGantt({
 
       {/* ── Desktop Scrollable Layout Container: Fixed Sidebar + Timeline Grid ── */}
       <div className="hidden md:flex flex-1 overflow-hidden relative">
-        {/* ── 1. Left Sidebar: Goals & Milestones Tree ────────────────────────── */}
+        {/* ── 1. Left Sidebar: Resizable Goals & Milestones Tree ──────────────── */}
         <div
-          className="shrink-0 border-r border-border bg-slate-50/50 flex flex-col z-20"
-          style={{ width: SIDEBAR_WIDTH }}
+          className="shrink-0 border-r border-border bg-slate-50/50 flex flex-col z-20 relative"
+          style={{ width: sidebarWidth }}
         >
           {/* Header Row */}
           <div className="h-16 px-4 border-b border-border flex items-center justify-between bg-slate-50 font-bold text-xs text-ink uppercase tracking-wider">
@@ -875,8 +956,11 @@ export function InteractiveGantt({
                       </button>
 
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="text-[10px] font-semibold text-muted bg-white border border-border px-1.5 py-0.5 rounded-md">
-                          {progressPct}%
+                        <span
+                          title={`${completedCount} of ${goal.milestones.length} milestones completed`}
+                          className="text-[10px] font-semibold text-muted bg-white border border-border px-1.5 py-0.5 rounded-md"
+                        >
+                          {progressPct}% milestones
                         </span>
                         {onAddMilestoneClick && (
                           <button
@@ -945,6 +1029,45 @@ export function InteractiveGantt({
               })
             )}
           </div>
+
+          {/* Drag-to-resize splitter handle on right border of sidebar */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize Goal and Milestone column"
+            aria-valuemin={MIN_SIDEBAR_WIDTH}
+            aria-valuemax={MAX_SIDEBAR_WIDTH}
+            aria-valuenow={Math.round(sidebarWidth)}
+            tabIndex={0}
+            title="Drag or use Left/Right arrows to resize column (double-click to reset)"
+            onPointerDown={startSidebarResize}
+            onDoubleClick={() => {
+              setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+              try {
+                window.localStorage.setItem("vb_roadmap_sidebar_w", String(DEFAULT_SIDEBAR_WIDTH));
+              } catch {
+                // Ignore
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                e.preventDefault();
+                setSidebarWidth((w) => {
+                  const next = Math.min(
+                    MAX_SIDEBAR_WIDTH,
+                    Math.max(MIN_SIDEBAR_WIDTH, w + (e.key === "ArrowRight" ? 16 : -16))
+                  );
+                  try {
+                    window.localStorage.setItem("vb_roadmap_sidebar_w", String(next));
+                  } catch {
+                    // Ignore
+                  }
+                  return next;
+                });
+              }
+            }}
+            className="absolute top-0 right-0 bottom-0 w-1.5 translate-x-1/2 cursor-col-resize hover:bg-blue/40 focus:outline-none focus-visible:bg-blue z-30 transition-colors"
+          />
         </div>
 
         {/* ── 2. Right Canvas: Scrollable Timeline Grid ──────────────────────── */}
@@ -1005,12 +1128,16 @@ export function InteractiveGantt({
                 />
               ))}
 
-              {/* Today Vertical Marker Line with Pill Badge */}
+              {/* Today Vertical Marker Line with Unclipped Pill Badge */}
               <div
                 style={{ left: todayPixel }}
-                className="absolute top-0 bottom-0 w-0.5 bg-blue z-10 pointer-events-none"
+                className="absolute top-0 bottom-0 w-0.5 bg-blue z-20 pointer-events-none"
               >
-                <div className="sticky top-16 -ml-5 bg-blue text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full shadow-xs">
+                <div
+                  className={`sticky top-16 bg-blue text-white text-[9px] font-bold px-2 py-0.5 rounded-full shadow-xs whitespace-nowrap w-max ${
+                    todayPixel < 28 ? "ml-0.5" : "-translate-x-1/2"
+                  }`}
+                >
                   TODAY
                 </div>
               </div>
@@ -1115,7 +1242,7 @@ export function InteractiveGantt({
                             <div
                               role="button"
                               tabIndex={0}
-                              aria-label={`${ms.title} (${duration} days, ${theme.label})`}
+                              aria-label={`${ms.title} (${duration} ${duration === 1 ? "day" : "days"}, ${theme.label})`}
                               style={{ left, width, touchAction: "none" }}
                               onPointerDown={(e) => startDrag(e, ms, "move")}
                               onClick={() => {

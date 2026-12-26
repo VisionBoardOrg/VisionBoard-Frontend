@@ -75,7 +75,7 @@ export function EngDashboard({ workspace, userId }: EngDashboardProps) {
               {myTasks.slice(0, 6).map((t) => (
                 <Link
                   key={t.id}
-                  href={`/workspace/${workspace.id}/tasks`}
+                  href={`/workspace/${workspace.id}/tasks?taskId=${t.id}`}
                   className="flex items-center gap-3 bg-offwhite hover:bg-blue-faint/60 border border-transparent hover:border-blue-light rounded-lg px-3 py-2 transition-colors group"
                 >
                   <StatusDot status={t.status} />

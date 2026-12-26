@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 
 // Validate color as a CSS hex value only — prevents CSS injection via style attributes
-const hexColor = z.string().regex(/^#[0-9a-fA-F]{3,8}$/).optional();
+const hexColor = z.string().regex(/^#[0-9a-fA-F]{3,8}$/).nullable().optional();
 
 const patchSchema = z.object({
   x: z.number().optional(),
@@ -50,7 +50,14 @@ const BOARD_ITEM_INCLUDE = {
           priority: true,
           storyPoints: true,
           dueDate: true,
-          assignees: { select: { userId: true, role: true } },
+          assignees: {
+            select: {
+              userId: true,
+              role: true,
+              assignedById: true,
+              assignedBy: { select: { id: true, name: true, image: true } },
+            },
+          },
         },
       },
     },

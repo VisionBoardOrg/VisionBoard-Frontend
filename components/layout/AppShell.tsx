@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import {
   LayoutDashboard, Map, Kanban, FileText, Settings,
-  Layers, LogOut, Zap, Building2, Target, ListTodo, ChevronLeft, ChevronDown, Check, X, Menu, UserCircle, Users, Search,
+  Layers, LogOut, Zap, Building2, Target, ListTodo, ChevronLeft, ChevronDown, Check, X, Menu, UserCircle, Users, Search, Plus, Sparkles,
 } from "lucide-react";
 import { useState, useEffect, useCallback, useRef } from "react";
 import dynamic from "next/dynamic";
@@ -56,7 +56,7 @@ interface AppShellProps {
 
 const PERSONAL_NAV = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/workspaces", label: "Workspaces", icon: Building2 },
+  { href: "/workspaces", label: "Your Workspaces", icon: Building2 },
   { href: "/account", label: "Account", icon: UserCircle },
 ];
 
@@ -64,7 +64,7 @@ const WORKSPACE_NAV = (workspaceId: string) => [
   { href: `/workspace/${workspaceId}/workspace`, label: "Overview", icon: Users },
   { href: `/workspace/${workspaceId}/board`, label: "Board", icon: Kanban },
   { href: `/workspace/${workspaceId}/goals`, label: "Goals", icon: Target },
-  { href: `/workspace/${workspaceId}/tasks`, label: "My Tasks", icon: ListTodo },
+  { href: `/workspace/${workspaceId}/tasks`, label: "Tasks", icon: ListTodo },
   { href: `/workspace/${workspaceId}/roadmap`, label: "Roadmap", icon: Map },
   { href: `/workspace/${workspaceId}/docs`, label: "Docs", icon: FileText },
   { href: `/workspace/${workspaceId}/templates`, label: "Templates", icon: Layers },
@@ -74,7 +74,7 @@ const WORKSPACE_NAV = (workspaceId: string) => [
 /** Human-readable page title for the top bar, derived from the current route */
 function pageTitle(pathname: string): string {
   if (pathname.startsWith("/dashboard")) return "Dashboard";
-  if (pathname.startsWith("/workspaces")) return "My Workspaces";
+  if (pathname.startsWith("/workspaces")) return "Your Workspaces";
   if (pathname.startsWith("/account")) return "Account";
   const workspaceMatch = pathname.match(/^\/workspace\/[^/]+\/([^/]+)/);
   if (workspaceMatch) {
@@ -82,7 +82,7 @@ function pageTitle(pathname: string): string {
       workspace: "Overview",
       board: "Board",
       goals: "Goals",
-      tasks: "My Tasks",
+      tasks: "Tasks",
       roadmap: "Roadmap",
       docs: "Docs",
       templates: "Templates",
@@ -282,6 +282,11 @@ function AppShellContent({
   const showUpgradeLink = creditsMax >= 0 && isOwner !== false;
 
   const shortcutLabel = isMac ? "⌘K" : "Ctrl K";
+  const copilotShortcutLabel = isMac ? "⌘J" : "Ctrl+J";
+  const activeSubPageMatch = pathname.match(
+    /^\/workspace\/[^/]+\/(workspace|board|goals|tasks|roadmap|docs|templates|settings)(?:\/|$)/
+  );
+  const activeWorkspaceSubPage = activeSubPageMatch ? activeSubPageMatch[1] : "workspace";
 
   /** Shared sidebar content — rendered both in the fixed desktop aside and the mobile drawer */
   function renderSidebarContent(isMobileDrawer: boolean, onNavClick?: () => void) {
@@ -305,7 +310,7 @@ function AppShellContent({
         {/* Nav */}
         <nav
           aria-label={isMobileDrawer ? "Mobile sidebar" : "Primary sidebar"}
-          className="flex-1 py-3 px-2 space-y-4 overflow-y-auto"
+          className="flex-1 py-2 px-2 space-y-2.5 overflow-y-auto"
         >
           {/* ── PERSONAL SECTION — when not inside a workspace ── */}
           {!workspaceId && (
@@ -330,7 +335,7 @@ function AppShellContent({
                       aria-label={item.label}
                       aria-current={active ? "page" : undefined}
                       onClick={onNavClick}
-                      className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm transition-colors ${
+                      className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-sm transition-colors ${
                         active
                           ? "bg-blue-faint text-blue font-medium"
                           : "text-slate hover:bg-offwhite hover:text-ink"
@@ -368,93 +373,14 @@ function AppShellContent({
               {/* Active Workspace Header / Switcher */}
               {showLabel && (
                 <div className="relative px-1" ref={wsMenuRef}>
-                  {workspaces && workspaces.length > 1 ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setWsMenuOpen((prev) => !prev)}
-                        aria-expanded={wsMenuOpen}
-                        aria-controls="workspace-switcher-panel"
-                        className="w-full flex items-center justify-between gap-2 px-2 py-2 rounded-xl bg-offwhite/80 hover:bg-offwhite border border-border/80 text-left transition-colors cursor-pointer"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-bold text-ink truncate">
-                            {resolvedWorkspaceName}
-                          </div>
-                          {plan && (
-                            <span
-                              className={`inline-block mt-0.5 text-[10px] px-1.5 py-0.5 rounded-full font-semibold leading-none ${
-                                PLAN_BADGE[plan] ?? "bg-slate-100 text-slate-600"
-                              }`}
-                            >
-                              {PLAN_LABEL[plan] ?? plan}
-                            </span>
-                          )}
-                        </div>
-                        <ChevronDown
-                          size={14}
-                          className={`shrink-0 text-slate transition-transform ${
-                            wsMenuOpen ? "rotate-180" : ""
-                          }`}
-                          aria-hidden="true"
-                        />
-                      </button>
-
-                      {wsMenuOpen && (
-                        <div
-                          id="workspace-switcher-panel"
-                          role="group"
-                          aria-label="Switch workspace"
-                          className="absolute left-1 right-1 top-full mt-1 z-30 bg-white border border-border rounded-xl shadow-lg py-1 max-h-60 overflow-y-auto"
-                        >
-                          {workspaces.map((ws) => {
-                            const isCurrent = ws.id === workspaceId;
-                            return (
-                              <Link
-                                key={ws.id}
-                                href={`/workspace/${ws.id}/workspace`}
-                                prefetch={false}
-                                onClick={() => {
-                                  setWsMenuOpen(false);
-                                  onNavClick?.();
-                                }}
-                                className={`flex items-center justify-between gap-2 px-3 py-2 text-xs transition-colors ${
-                                  isCurrent
-                                    ? "bg-blue-faint text-blue font-semibold"
-                                    : "text-ink hover:bg-offwhite"
-                                }`}
-                              >
-                                <span className="truncate">{ws.name}</span>
-                                {isCurrent && (
-                                  <Check size={13} className="shrink-0 text-blue" aria-hidden="true" />
-                                )}
-                              </Link>
-                            );
-                          })}
-                          <div className="my-1 border-t border-border/70" />
-                          <Link
-                            href="/workspaces"
-                            prefetch={false}
-                            onClick={() => {
-                              setWsMenuOpen(false);
-                              onNavClick?.();
-                            }}
-                            className="flex items-center gap-2 px-3 py-2 text-xs font-medium text-blue hover:bg-blue-faint/60 transition-colors"
-                          >
-                            <Building2 size={13} aria-hidden="true" />
-                            <span>All Workspaces</span>
-                          </Link>
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <Link
-                      href="/workspaces"
-                      prefetch={false}
-                      onClick={onNavClick}
-                      className="flex items-center justify-between gap-2 px-2 py-2 rounded-xl bg-offwhite/70 hover:bg-offwhite border border-border/70 transition-colors"
-                      title="Switch or manage workspaces"
-                    >
+                  <button
+                    type="button"
+                    onClick={() => setWsMenuOpen((prev) => !prev)}
+                    aria-expanded={wsMenuOpen}
+                    aria-controls="workspace-switcher-panel"
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-offwhite/80 hover:bg-offwhite border border-border/80 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0 flex-1 flex items-center gap-1.5">
                       <span className="text-xs font-bold text-ink truncate">
                         {resolvedWorkspaceName}
                       </span>
@@ -467,7 +393,73 @@ function AppShellContent({
                           {PLAN_LABEL[plan] ?? plan}
                         </span>
                       )}
-                    </Link>
+                    </div>
+                    <ChevronDown
+                      size={14}
+                      className={`shrink-0 text-slate transition-transform ${
+                        wsMenuOpen ? "rotate-180" : ""
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {wsMenuOpen && (
+                    <div
+                      id="workspace-switcher-panel"
+                      role="group"
+                      aria-label="Switch workspace"
+                      className="absolute left-1 right-1 top-full mt-1 z-30 bg-white border border-border rounded-xl shadow-lg py-1 max-h-64 overflow-y-auto"
+                    >
+                      {(workspaces ?? []).map((ws) => {
+                        const isCurrent = ws.id === workspaceId;
+                        return (
+                          <Link
+                            key={ws.id}
+                            href={`/workspace/${ws.id}/${activeWorkspaceSubPage}`}
+                            prefetch={false}
+                            onClick={() => {
+                              setWsMenuOpen(false);
+                              onNavClick?.();
+                            }}
+                            className={`flex items-center justify-between gap-2 px-3 py-2 text-xs transition-colors ${
+                              isCurrent
+                                ? "bg-blue-faint text-blue font-semibold"
+                                : "text-ink hover:bg-offwhite"
+                            }`}
+                          >
+                            <span className="truncate">{ws.name}</span>
+                            {isCurrent && (
+                              <Check size={13} className="shrink-0 text-blue" aria-hidden="true" />
+                            )}
+                          </Link>
+                        );
+                      })}
+                      <div className="my-1 border-t border-border/70" />
+                      <Link
+                        href="/workspaces?new=1"
+                        prefetch={false}
+                        onClick={() => {
+                          setWsMenuOpen(false);
+                          onNavClick?.();
+                        }}
+                        className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-blue hover:bg-blue-faint/60 transition-colors"
+                      >
+                        <Plus size={13} aria-hidden="true" />
+                        <span>Create workspace</span>
+                      </Link>
+                      <Link
+                        href="/workspaces"
+                        prefetch={false}
+                        onClick={() => {
+                          setWsMenuOpen(false);
+                          onNavClick?.();
+                        }}
+                        className="flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate hover:bg-offwhite hover:text-ink transition-colors"
+                      >
+                        <Building2 size={13} aria-hidden="true" />
+                        <span>All Workspaces</span>
+                      </Link>
+                    </div>
                   )}
                 </div>
               )}
@@ -487,7 +479,7 @@ function AppShellContent({
                       aria-label={item.label}
                       aria-current={active ? "page" : undefined}
                       onClick={onNavClick}
-                      className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm transition-colors ${
+                      className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-sm transition-colors ${
                         active
                           ? "bg-blue-faint text-blue font-medium"
                           : "text-slate hover:bg-offwhite hover:text-ink"
@@ -503,28 +495,32 @@ function AppShellContent({
           )}
         </nav>
 
-        {/* AI Credits badge */}
+        {/* Compact AI Credits badge — stays slim so primary nav items never clip on laptop viewports */}
         {showLabel && (
-          <div className="mx-3 mb-3 p-3 rounded-xl bg-blue-faint border border-blue-light shrink-0">
-            <div className="flex items-center gap-1.5 mb-1">
-              <Zap size={12} className="text-blue" aria-hidden="true" />
-              <span className="text-xs font-semibold text-blue">AI Credits</span>
+          <div className="mx-2.5 mb-2 px-2.5 py-2 rounded-xl bg-blue-faint border border-blue-light shrink-0">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue">
+                <Zap size={11} className="text-blue" aria-hidden="true" />
+                AI Credits
+              </span>
+              <span className="text-[11px] font-medium text-slate">
+                {creditsMax < 0 ? "Unlimited" : `${creditsUsed}/${creditsMax}`}
+              </span>
             </div>
-            <div className="text-xs text-slate">{creditsText}</div>
             {creditsMax >= 0 && (
               <progress
                 aria-label="AI credits usage"
                 value={creditsUsed}
                 max={creditsMax}
                 style={{ "--progress-bar-track": "#DBEAFE", "--progress-bar-fill": "#2563EB" } as React.CSSProperties}
-                className="styled-progress mt-1.5 h-1.5 w-full block"
+                className="styled-progress mt-1 h-1 w-full block"
               />
             )}
             {showUpgradeLink && (
               <Link
                 href={workspaceId ? `/workspace/${workspaceId}/settings` : "/account"}
                 onClick={onNavClick}
-                className="text-[11px] font-medium text-blue hover:underline mt-1.5 inline-block"
+                className="text-[10px] font-semibold text-blue hover:underline mt-1 inline-block"
               >
                 {creditsMax > 0 && creditsUsed >= creditsMax ? "Upgrade for more →" : "Upgrade →"}
               </Link>
@@ -533,7 +529,7 @@ function AppShellContent({
         )}
 
         {/* Persistent Bottom Account / Dashboard / Sign out Section */}
-        <div className="border-t border-border p-2 space-y-0.5 shrink-0">
+        <div className="border-t border-border p-1.5 space-y-0.5 shrink-0">
           {workspaceId && (
             <Link
               href="/dashboard"
@@ -721,6 +717,24 @@ function AppShellContent({
             </kbd>
           </button>
 
+          {/* AI Copilot trigger in header (platform-aware shortcut, no bottom-right content overlap) */}
+          {workspaceId && (
+            <button
+              type="button"
+              onClick={() => setCopilotOpen((prev) => !prev)}
+              aria-pressed={copilotOpen}
+              title={`Open AI Copilot (${copilotShortcutLabel})`}
+              aria-label={`AI Copilot (${copilotShortcutLabel})`}
+              className="flex items-center gap-1.5 h-9 px-3 rounded-xl border border-blue-light bg-blue-faint text-blue hover:bg-blue hover:text-white transition-colors cursor-pointer group"
+            >
+              <Sparkles size={14} aria-hidden="true" />
+              <span className="hidden sm:inline text-xs font-semibold">AI Copilot</span>
+              <kbd className="hidden lg:inline-flex items-center h-5 px-1.5 rounded-md bg-white/90 group-hover:bg-white/20 group-hover:text-white border border-blue-light/60 text-[10px] font-semibold text-blue">
+                {copilotShortcutLabel}
+              </kbd>
+            </button>
+          )}
+
           {/* Notification Bell */}
           <NotificationBell workspaceId={workspaceId} />
         </header>
@@ -735,6 +749,8 @@ function AppShellContent({
       {paletteOpen && (
         <CommandPalette
           workspaceId={workspaceId}
+          workspaces={workspaces}
+          activeSubPage={activeWorkspaceSubPage}
           onClose={closePalette}
           onOpenCopilot={() => setCopilotOpen(true)}
         />
@@ -751,6 +767,7 @@ function AppShellContent({
           aiCreditsUsed={aiCreditsUsed}
           aiCreditsMax={aiCreditsMax}
           isOpen={copilotOpen}
+          showFloatingTrigger={false}
           onClose={() => setCopilotOpen(false)}
           onOpen={() => setCopilotOpen(true)}
         />

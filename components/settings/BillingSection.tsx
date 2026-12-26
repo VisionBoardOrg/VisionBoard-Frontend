@@ -17,7 +17,7 @@
 import { useState, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { CreditCard, Zap, CheckCircle2, AlertCircle, Loader2, ExternalLink, X } from "lucide-react";
+import { CreditCard, Zap, CheckCircle2, AlertCircle, Loader2, ExternalLink, X, HardDrive, Receipt } from "lucide-react";
 import { PlanTier } from "@prisma/client";
 import { PLAN_LIMITS } from "@/lib/plan-limits";
 
@@ -40,6 +40,7 @@ interface BillingSectionProps {
   stripeCurrentPeriodEnd: string | null; // ISO string
   stripeCancelAtPeriodEnd: boolean;
   aiCreditsUsed?: number;
+  storageUsedBytes?: number;
 }
 
 // ── Static plan display data ──────────────────────────────────────────────────
@@ -67,7 +68,7 @@ const UPGRADE_PLANS: {
       label: "Startup",
       monthlyPrice: "$29",
       annualPrice: "$23",
-      highlights: ["5 workspaces", "25 members", "100 AI credits/mo", "Timeline & sprints"],
+      highlights: ["5 workspaces", "25 members", "100 AI credits/mo", "Interactive Gantt & Roadmap"],
       recommended: true,
     },
     {
@@ -75,7 +76,7 @@ const UPGRADE_PLANS: {
       label: "Growth",
       monthlyPrice: "$79",
       annualPrice: "$63",
-      highlights: ["Unlimited workspaces", "100 members", "Unlimited AI credits", "Integrations"],
+      highlights: ["Unlimited workspaces", "100 members", "Unlimited AI credits", "MCP API & 90-day Activity Log"],
     },
     {
       tier: "enterprise",
@@ -99,6 +100,7 @@ function BillingSectionInner({
   stripeCurrentPeriodEnd,
   stripeCancelAtPeriodEnd,
   aiCreditsUsed,
+  storageUsedBytes,
 }: BillingSectionProps) {
   const canManage = canManageBilling ?? isOwnerOrAdmin;
   const searchParams = useSearchParams();
@@ -128,6 +130,21 @@ function BillingSectionInner({
     ? Math.min(100, Math.round((aiCreditsUsed / creditsMax) * 100))
     : 0;
 
+  // ── Document Storage meter calculation ──────────────────────────────────
+  const storageLimitMb = limits.storageMb;
+  const hasFiniteStorage = storageLimitMb !== null && storageLimitMb !== -1 && storageLimitMb > 0;
+  const storageUsedMb =
+    typeof storageUsedBytes === "number" ? storageUsedBytes / (1024 * 1024) : null;
+  const storageUsedLabel =
+    storageUsedMb !== null
+      ? storageUsedMb < 0.01 && storageUsedBytes! > 0
+        ? "< 0.01 MB"
+        : `${storageUsedMb.toFixed(2)} MB`
+      : null;
+  const storagePct =
+    hasFiniteStorage && storageUsedMb !== null
+      ? Math.min(100, Math.round((storageUsedMb / storageLimitMb) * 100))
+      : 0;
   // ── Format renewal / cancellation date ──────────────────────────────────
   const periodEndLabel = stripeCurrentPeriodEnd
     ? new Date(stripeCurrentPeriodEnd).toLocaleDateString(undefined, {
@@ -253,7 +270,17 @@ function BillingSectionInner({
           { label: "Workspaces", value: fmt(limits.workspaces) },
           { label: "Members", value: fmt(limits.members) },
           { label: "AI Credits", value: fmt(limits.aiCreditsPerMonth) + (limits.aiCreditsPerMonth !== null && limits.aiCreditsPerMonth !== -1 ? "/mo" : "") },
-          { label: "Storage", value: limits.storageMb === null || limits.storageMb === -1 ? "Unlimited" : `${limits.storageMb} MB` },
+          {
+            label: "Storage",
+            value:
+              limits.storageMb === null || limits.storageMb === -1
+                ? storageUsedLabel
+                  ? `${storageUsedLabel} used`
+                  : "Unlimited"
+                : storageUsedLabel
+                  ? `${storageUsedLabel} / ${limits.storageMb} MB`
+                  : `${limits.storageMb} MB`,
+          },
         ].map(({ label, value }) => (
           <div key={label} className="bg-offwhite rounded-xl p-3 text-center">
             <div className="text-[11px] text-muted font-medium uppercase tracking-wide">{label}</div>
@@ -297,13 +324,49 @@ function BillingSectionInner({
         </div>
       )}
 
+      {/* ── Live Document Storage Meter ── */}
+      {storageUsedLabel !== null && (
+        <div className="mb-5 p-3.5 rounded-xl bg-offwhite border border-border">
+          <div className="flex items-center justify-between gap-2 text-xs mb-1.5">
+            <span className="font-semibold text-ink inline-flex items-center gap-1.5">
+              <HardDrive size={13} className="text-blue" aria-hidden="true" />
+              Document Storage
+            </span>
+            <span className="font-medium text-slate">
+              {hasFiniteStorage
+                ? `${storageUsedLabel} of ${storageLimitMb} MB used (${storagePct}%)`
+                : `${storageUsedLabel} used · Unlimited`}
+            </span>
+          </div>
+          {hasFiniteStorage && (
+            <progress
+              aria-label="Document storage used"
+              value={Math.min(storageLimitMb, storageUsedMb ?? 0)}
+              max={storageLimitMb}
+              style={
+                {
+                  "--progress-bar-fill":
+                    storagePct >= 90
+                      ? "var(--color-danger)"
+                      : storagePct >= 75
+                        ? "#f59e0b"
+                        : "var(--color-blue)",
+                } as React.CSSProperties
+              }
+              className="styled-progress h-2 w-full block"
+            />
+          )}
+        </div>
+      )}
+
       {/* ── Features on current plan ── */}
       <div className="flex flex-wrap gap-2 mb-5">
         {limits.timelineGantt && (
-          <FeatureChip label="Timeline & Gantt" />
+          <FeatureChip label="Interactive Gantt & Roadmap" />
         )}
+        <FeatureChip label="MCP & API Access" />
         {limits.integrations && (
-          <FeatureChip label="Integrations" />
+          <FeatureChip label="Integrations (Coming soon)" muted />
         )}
         {limits.sso && (
           <FeatureChip label="SSO / SAML" />
@@ -311,7 +374,7 @@ function BillingSectionInner({
         {limits.activityLogDays === -1 ? (
           <FeatureChip label="Unlimited Activity Log" />
         ) : (
-          <FeatureChip label={`${limits.activityLogDays}-day Activity Log`} muted />
+          <FeatureChip label={`${limits.activityLogDays}-day Activity Log`} />
         )}
       </div>
 
@@ -332,21 +395,37 @@ function BillingSectionInner({
       {/* ── Action buttons (owner only on workspace settings) ── */}
       {canManage && (
         <div className="flex flex-wrap gap-3">
-          {/* Manage existing subscription */}
-          {hasStripe && (
-            <button
-              type="button"
-              onClick={handlePortal}
-              disabled={portalLoading}
-              className="flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl border border-border text-ink hover:bg-offwhite transition-colors disabled:opacity-50 cursor-pointer"
-            >
-              {portalLoading ? (
-                <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-              ) : (
-                <ExternalLink size={14} aria-hidden="true" />
-              )}
-              {portalLoading ? "Opening portal…" : "Manage Subscription"}
-            </button>
+          {/* Manage existing subscription + Invoices */}
+          {hasStripe ? (
+            <>
+              <button
+                type="button"
+                onClick={handlePortal}
+                disabled={portalLoading}
+                className="flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl border border-border text-ink hover:bg-offwhite transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                {portalLoading ? (
+                  <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <ExternalLink size={14} aria-hidden="true" />
+                )}
+                {portalLoading ? "Opening portal…" : "Manage Subscription"}
+              </button>
+              <button
+                type="button"
+                onClick={handlePortal}
+                disabled={portalLoading}
+                className="flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl border border-border text-slate hover:text-ink hover:bg-offwhite transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                <Receipt size={14} aria-hidden="true" />
+                Billing History &amp; Invoices
+              </button>
+            </>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-3 py-2 text-xs text-muted bg-offwhite rounded-xl border border-border">
+              <Receipt size={13} aria-hidden="true" />
+              No billing invoices yet
+            </span>
           )}
 
           {/* Upgrade / change plan */}

@@ -24,10 +24,21 @@ export const assigneesInclude = {
     select: {
       userId: true,
       role: true,
+      assignedById: true,
       user: { select: { id: true, name: true, image: true } },
+      assignedBy: { select: { id: true, name: true, image: true } },
     },
   },
 } as const;
+
+/** Resolve a clean display name for an actor, falling back to email or "A teammate". */
+export function resolveActorName(name?: string | null, email?: string | null): string {
+  const trimmedName = name?.trim();
+  if (trimmedName && trimmedName !== "A team member") return trimmedName;
+  const trimmedEmail = email?.trim();
+  if (trimmedEmail) return trimmedEmail;
+  return "A teammate";
+}
 
 /** Returns the userId of every assignment whose role is `owner`. */
 export function ownerIdsOf(
@@ -123,10 +134,20 @@ export async function setTaskAssignments(params: {
   workspaceId: string;
   taskTitle: string;
   actorId: string;
-  actorName: string;
+  actorName?: string | null;
+  actorEmail?: string | null;
   assignees: AssigneeInput[];
 }): Promise<{ added: string[]; removed: string[]; roleChanged: string[] }> {
-  const { taskId, workspaceId, taskTitle, actorId, actorName, assignees } = params;
+  const { taskId, workspaceId, taskTitle, actorId, actorName, actorEmail, assignees } = params;
+
+  let resolvedActorName = resolveActorName(actorName, actorEmail);
+  if (resolvedActorName === "A teammate" && actorId) {
+    const actorUser = await prisma.user.findUnique({
+      where: { id: actorId },
+      select: { name: true, email: true },
+    });
+    resolvedActorName = resolveActorName(actorUser?.name, actorUser?.email);
+  }
 
   const existing = await prisma.taskAssignment.findMany({
     where: { taskId },
@@ -163,6 +184,7 @@ export async function setTaskAssignments(params: {
         data: added.map((userId) => ({
           taskId,
           userId,
+          assignedById: actorId,
           role: nextRoleByUser.get(userId) as TaskAssigneeRole,
         })),
         skipDuplicates: true,
@@ -173,20 +195,22 @@ export async function setTaskAssignments(params: {
     operations.push(
       prisma.taskAssignment.update({
         where: { taskId_userId: { taskId, userId } },
-        data: { role: nextRoleByUser.get(userId) as TaskAssigneeRole },
+        data: {
+          role: nextRoleByUser.get(userId) as TaskAssigneeRole,
+        },
       })
     );
   }
 
   await prisma.$transaction(operations);
 
-  // Notify newly added people only — never the actor.
+  // Notify newly added people — never the actor.
   for (const userId of added) {
     if (userId === actorId) continue;
     dispatchTaskAssignmentNotification({
       assigneeId: userId,
       assignerId: actorId,
-      assignerName: actorName,
+      assignerName: resolvedActorName,
       taskId,
       taskTitle,
       workspaceId,
@@ -194,6 +218,27 @@ export async function setTaskAssignments(params: {
     }).catch((err) =>
       console.error("[task-assignments] Assignment notification failed:", err)
     );
+  }
+
+  // Notify existing contributors promoted to owner — never the actor.
+  for (const userId of roleChanged) {
+    if (userId === actorId) continue;
+    const prevRole = existingRoleByUser.get(userId);
+    const nextRole = nextRoleByUser.get(userId);
+    if (prevRole === "contributor" && nextRole === "owner") {
+      dispatchTaskAssignmentNotification({
+        assigneeId: userId,
+        assignerId: actorId,
+        assignerName: resolvedActorName,
+        taskId,
+        taskTitle,
+        workspaceId,
+        role: "owner",
+        promoted: true,
+      }).catch((err) =>
+        console.error("[task-assignments] Promotion notification failed:", err)
+      );
+    }
   }
 
   return { added, removed, roleChanged };

@@ -14,10 +14,16 @@ import {
   Camera,
   Target,
   CheckCircle2,
+  Maximize2,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Download,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { TimeScale } from "@/lib/gantt-engine";
+import { TimeScale, normalizeDate, diffDays } from "@/lib/gantt-engine";
+import { formatAppDate, formatAppDateTime } from "@/lib/format-date";
 import { InteractiveGantt, GoalGroup } from "./InteractiveGantt";
 import { NewMilestoneModal } from "./NewMilestoneModal";
 import { NewGoalModal } from "@/components/goals/NewGoalModal";
@@ -31,6 +37,7 @@ interface RoadmapViewProps {
   upgradePrompt: string | undefined;
   userRole: string | null;
   initialSelectedMilestoneId?: string;
+  initialOpenNewMilestone?: boolean;
 }
 
 export function RoadmapView({
@@ -39,6 +46,7 @@ export function RoadmapView({
   isGated,
   upgradePrompt,
   initialSelectedMilestoneId,
+  initialOpenNewMilestone = false,
 }: RoadmapViewProps) {
   const router = useRouter();
   const { toast } = useToast();
@@ -52,14 +60,33 @@ export function RoadmapView({
   const [showBaseline, setShowBaseline] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterStatus, setFilterStatus] = useState("all");
+  const [allCollapsed, setAllCollapsed] = useState(false);
+  const [collapseSignal, setCollapseSignal] = useState<{ collapsed: boolean; seq: number }>({
+    collapsed: false,
+    seq: 0,
+  });
+  const [fitAllSeq, setFitAllSeq] = useState(0);
 
   // Modals
-  const [isNewMilestoneOpen, setIsNewMilestoneOpen] = useState(false);
+  const [isNewMilestoneOpen, setIsNewMilestoneOpen] = useState(initialOpenNewMilestone);
   const [selectedGoalForMilestone, setSelectedGoalForMilestone] = useState<string | undefined>();
   const [isNewGoalOpen, setIsNewGoalOpen] = useState(false);
   const [isAiOpen, setIsAiOpen] = useState(false);
   const [baselineLoading, setBaselineLoading] = useState(false);
   const [baselineSuccess, setBaselineSuccess] = useState(false);
+  const [lastBaselineSavedAt, setLastBaselineSavedAt] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const savedTs = window.localStorage.getItem(`vb_baseline_ts_${workspaceId}`);
+    if (savedTs) {
+      setLastBaselineSavedAt(savedTs);
+    }
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("new") === "1" && !isGated) {
+      setIsNewMilestoneOpen(true);
+    }
+  }, [workspaceId, isGated]);
 
   // AI Generator state
   const [aiInput, setAiInput] = useState("");
@@ -111,6 +138,13 @@ export function RoadmapView({
           type: "error",
         });
         return;
+      }
+      const nowIso = new Date().toISOString();
+      setLastBaselineSavedAt(nowIso);
+      try {
+        window.localStorage.setItem(`vb_baseline_ts_${workspaceId}`, nowIso);
+      } catch {
+        // Ignore storage quota errors
       }
       setBaselineSuccess(true);
       setShowBaseline(true);
@@ -166,15 +200,87 @@ export function RoadmapView({
     }
   }
 
+  const hasAnyBaseline = allMilestones.some(
+    (m) => Boolean(m.baselineStartDate || m.baselineTargetDate)
+  );
+
+  function handleFitAllMilestones() {
+    if (allMilestones.length > 0) {
+      const dates: Date[] = [];
+      for (const m of allMilestones) {
+        const s = normalizeDate(m.startDate);
+        const t = normalizeDate(m.targetDate);
+        if (s) dates.push(s);
+        if (t) dates.push(t);
+      }
+      if (dates.length >= 2) {
+        const minMs = Math.min(...dates.map((d) => d.getTime()));
+        const maxMs = Math.max(...dates.map((d) => d.getTime()));
+        const spanDays = Math.max(1, diffDays(new Date(maxMs), new Date(minMs)));
+        if (spanDays <= 35) setTimeScale("day");
+        else if (spanDays <= 110) setTimeScale("week");
+        else if (spanDays <= 270) setTimeScale("month");
+        else if (spanDays <= 640) setTimeScale("quarter");
+        else setTimeScale("year");
+      }
+    }
+    setFitAllSeq((s) => s + 1);
+  }
+
+  function handleExportCsv() {
+    const header = [
+      "Goal",
+      "Goal Status",
+      "Milestone",
+      "Status",
+      "Start Date",
+      "Target Date",
+      "Baseline Start",
+      "Baseline Target",
+      "Tasks Done",
+      "Tasks Total",
+    ];
+    const escapeCsv = (val: string) => `"${val.replace(/"/g, '""')}"`;
+    const rows = goals.flatMap((g) =>
+      g.milestones.length === 0
+        ? [[g.title, g.status, "(No milestones)", "", "", "", "", "", "0", "0"]]
+        : g.milestones.map((m) => {
+            const done = m.tasks?.filter((t) => t.status === "done").length ?? 0;
+            const total = m.tasks?.length ?? 0;
+            return [
+              g.title,
+              g.status,
+              m.title,
+              m.status,
+              m.startDate ? formatAppDate(m.startDate) : "",
+              m.targetDate ? formatAppDate(m.targetDate) : "",
+              m.baselineStartDate ? formatAppDate(m.baselineStartDate) : "",
+              m.baselineTargetDate ? formatAppDate(m.baselineTargetDate) : "",
+              String(done),
+              String(total),
+            ];
+          })
+    );
+    const csv = [header, ...rows].map((r) => r.map(escapeCsv).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `visionboard-roadmap-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast({ title: "Roadmap exported (.csv)", type: "success", duration: 2200 });
+  }
+
   return (
-    <div className="space-y-6 max-w-full">
+    <div className="space-y-5 max-w-full">
       {/* ── 1. Page Header & Primary Actions ─────────────────────────────────── */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
+      <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-2xl font-bold text-ink">Interactive Roadmap</h1>
-            <span className="text-xs font-semibold bg-blue-faint text-blue border border-blue-light px-2.5 py-0.5 rounded-full">
-              {goals.length} Goal{goals.length !== 1 ? "s" : ""} • {totalMilestones} Milestones ({progressPercent}% Complete)
+            <span className="text-xs font-semibold bg-blue-faint text-blue border border-blue-light px-2.5 py-0.5 rounded-full whitespace-nowrap">
+              {goals.length} Goal{goals.length !== 1 ? "s" : ""} · {completedMilestones}/{totalMilestones} milestones done ({progressPercent}%)
             </span>
           </div>
           <p className="text-slate text-sm mt-1">
@@ -182,14 +288,24 @@ export function RoadmapView({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
           {!isGated && (
             <>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="flex items-center gap-1.5 bg-white border border-border text-ink rounded-xl px-3 py-2 text-xs font-semibold hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
+                title="Export roadmap milestones as CSV"
+              >
+                <Download size={13} className="text-slate" aria-hidden="true" />
+                <span>Export CSV</span>
+              </button>
+
               {/* AI Generator Button */}
               <button
                 type="button"
                 onClick={() => setIsAiOpen((prev) => !prev)}
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer whitespace-nowrap ${
                   isAiOpen
                     ? "bg-blue text-white border-blue shadow-xs"
                     : "bg-white text-ink border-border hover:bg-slate-50"
@@ -206,7 +322,7 @@ export function RoadmapView({
                   setSelectedGoalForMilestone(undefined);
                   setIsNewMilestoneOpen(true);
                 }}
-                className="flex items-center gap-1.5 bg-blue text-white rounded-xl px-4 py-2 text-xs font-semibold hover:bg-blue-mid transition-all shadow-xs cursor-pointer"
+                className="flex items-center gap-1.5 bg-blue text-white rounded-xl px-3.5 py-2 text-xs font-semibold hover:bg-blue-mid transition-all shadow-xs cursor-pointer whitespace-nowrap"
               >
                 <Plus size={14} aria-hidden="true" />
                 <span>New Milestone</span>
@@ -218,7 +334,7 @@ export function RoadmapView({
           <button
             type="button"
             onClick={() => setIsNewGoalOpen(true)}
-            className="flex items-center gap-1.5 bg-white border border-border text-ink rounded-xl px-3.5 py-2 text-xs font-semibold hover:bg-slate-50 transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 bg-white border border-border text-ink rounded-xl px-3.5 py-2 text-xs font-semibold hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Target size={14} className="text-slate" aria-hidden="true" />
             <span>New Goal</span>
@@ -298,7 +414,7 @@ export function RoadmapView({
                     <div className="text-[11px] text-muted line-clamp-2">{m.description}</div>
                     {m.targetDate && (
                       <div className="text-[10px] text-blue font-medium pt-1">
-                        Target: {new Date(m.targetDate).toLocaleDateString()}
+                        Target: {formatAppDate(m.targetDate)}
                       </div>
                     )}
                   </div>
@@ -421,103 +537,193 @@ export function RoadmapView({
       ) : (
         <>
           {/* ── 4. Interactive Gantt Controls Bar ──────────────────────────────── */}
-          <div className="bg-white border border-border rounded-2xl p-3 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-xs">
-            {/* Left Controls: Time scale switcher & Toggles */}
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Time Scale Buttons */}
-              <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-border/80">
-                {(["day", "week", "month"] as TimeScale[]).map((scale) => (
-                  <button
-                    key={scale}
-                    onClick={() => setTimeScale(scale)}
-                    className={`px-3 py-1 text-xs font-bold capitalize rounded-lg transition-all ${
-                      timeScale === scale
-                        ? "bg-white text-ink shadow-xs"
-                        : "text-muted hover:text-ink"
-                    }`}
+          <div className="bg-white border border-border rounded-2xl p-3 space-y-2.5 shadow-xs">
+            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
+              {/* Left Controls: Time scale switcher & Toggles */}
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Time Scale Buttons */}
+                <div
+                  role="group"
+                  aria-label="Roadmap zoom scale"
+                  className="flex items-center bg-slate-100 p-1 rounded-xl border border-border/80"
+                >
+                  {(["day", "week", "month", "quarter", "year"] as TimeScale[]).map((scale) => (
+                    <button
+                      key={scale}
+                      type="button"
+                      aria-pressed={timeScale === scale}
+                      onClick={() => setTimeScale(scale)}
+                      className={`px-2.5 py-1 text-xs font-bold capitalize rounded-lg transition-all cursor-pointer ${
+                        timeScale === scale
+                          ? "bg-white text-ink shadow-xs"
+                          : "text-muted hover:text-ink"
+                      }`}
+                    >
+                      {scale}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Fit all milestones */}
+                <button
+                  type="button"
+                  onClick={handleFitAllMilestones}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-white border border-border text-slate hover:text-ink hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
+                  title="Zoom and scroll to fit all milestones"
+                >
+                  <Maximize2 size={13} aria-hidden="true" />
+                  <span>Fit all</span>
+                </button>
+
+                {/* Collapse / Expand all goals */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !allCollapsed;
+                    setAllCollapsed(next);
+                    setCollapseSignal((prev) => ({ collapsed: next, seq: prev.seq + 1 }));
+                  }}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-white border border-border text-slate hover:text-ink hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
+                  title={allCollapsed ? "Expand all goal groups" : "Collapse all goal groups"}
+                >
+                  {allCollapsed ? (
+                    <ChevronsUpDown size={13} aria-hidden="true" />
+                  ) : (
+                    <ChevronsDownUp size={13} aria-hidden="true" />
+                  )}
+                  <span>{allCollapsed ? "Expand all" : "Collapse all"}</span>
+                </button>
+
+                {/* Critical Path Toggle */}
+                <button
+                  type="button"
+                  aria-pressed={highlightCriticalPath}
+                  onClick={() => setHighlightCriticalPath((prev) => !prev)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+                    highlightCriticalPath
+                      ? "bg-rose-50 border-rose-300 text-rose-700 shadow-2xs"
+                      : "bg-white border-border text-slate hover:text-ink hover:bg-slate-50"
+                  }`}
+                  title="Highlight zero-slack critical bottleneck path"
+                >
+                  <Flame
+                    size={14}
+                    aria-hidden="true"
+                    className={highlightCriticalPath ? "text-rose-600 animate-pulse" : "text-slate"}
+                  />
+                  <span>Critical Path</span>
+                </button>
+
+                {/* Baseline Drift Toggle */}
+                <button
+                  type="button"
+                  aria-pressed={showBaseline}
+                  onClick={() => setShowBaseline((prev) => !prev)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+                    showBaseline
+                      ? "bg-blue-faint border-blue-light text-blue shadow-2xs"
+                      : "bg-white border-border text-slate hover:text-ink hover:bg-slate-50"
+                  }`}
+                  title="Show schedule variance against original baseline target"
+                >
+                  <GitCommit size={14} aria-hidden="true" className={showBaseline ? "text-blue" : "text-slate"} />
+                  <span>Baseline Drift</span>
+                </button>
+
+                {/* Snapshot Baseline Button */}
+                <button
+                  type="button"
+                  onClick={handleSnapshotBaseline}
+                  disabled={baselineLoading || goals.length === 0}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate hover:text-ink hover:bg-slate-100 transition-colors border border-transparent hover:border-border cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  title="Set current roadmap dates as the approved baseline"
+                >
+                  <Camera size={13} className="text-slate" aria-hidden="true" />
+                  <span>{baselineLoading ? "Snapshotting…" : "Snapshot"}</span>
+                </button>
+
+                {baselineSuccess && (
+                  <span
+                    role="status"
+                    className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 flex items-center gap-1 animate-in fade-in"
                   >
-                    {scale}
-                  </button>
-                ))}
+                    <CheckCircle2 size={12} aria-hidden="true" /> Saved!
+                  </span>
+                )}
               </div>
 
-              {/* Critical Path Toggle */}
-              <button
-                onClick={() => setHighlightCriticalPath((prev) => !prev)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
-                  highlightCriticalPath
-                    ? "bg-rose-50 border-rose-300 text-rose-700 shadow-2xs"
-                    : "bg-white border-border text-slate hover:text-ink hover:bg-slate-50"
-                }`}
-                title="Highlight zero-slack critical bottleneck path"
-              >
-                <Flame
-                  size={14}
-                  className={highlightCriticalPath ? "text-rose-600 animate-pulse" : "text-slate"}
-                />
-                <span>Critical Path</span>
-              </button>
+              {/* Right Controls: Search & Status Filter */}
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 xl:w-48">
+                  <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none" aria-hidden="true" />
+                  <input
+                    type="text"
+                    aria-label="Filter milestones by title"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Filter milestones…"
+                    className="w-full text-xs pl-8 pr-7 py-1.5 bg-slate-50 border border-border rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue/25 focus:border-blue"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery("")}
+                      aria-label="Clear milestone filter"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-ink cursor-pointer"
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
 
-              {/* Baseline Drift Toggle */}
-              <button
-                onClick={() => setShowBaseline((prev) => !prev)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
-                  showBaseline
-                    ? "bg-blue-faint border-blue-light text-blue shadow-2xs"
-                    : "bg-white border-border text-slate hover:text-ink hover:bg-slate-50"
-                }`}
-                title="Show schedule variance against original baseline target"
-              >
-                <GitCommit size={14} className={showBaseline ? "text-blue" : "text-slate"} />
-                <span>Baseline Drift</span>
-              </button>
-
-              {/* Snapshot Baseline Button */}
-              <button
-                onClick={handleSnapshotBaseline}
-                disabled={baselineLoading}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs text-slate hover:text-ink hover:bg-slate-100 transition-colors border border-transparent hover:border-border"
-                title="Set current roadmap dates as the approved baseline"
-              >
-                <Camera size={13} className="text-slate" />
-                <span>{baselineLoading ? "Snapshotting…" : "Snapshot"}</span>
-              </button>
-
-              {baselineSuccess && (
-                <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 flex items-center gap-1 animate-in fade-in">
-                  <CheckCircle2 size={12} /> Saved!
-                </span>
-              )}
+                {/* Accessible Status Filter */}
+                <div className="flex items-center gap-1 bg-slate-50 border border-border px-2.5 py-1.5 rounded-xl">
+                  <Filter size={12} className="text-muted" aria-hidden="true" />
+                  <select
+                    aria-label="Filter milestones by status"
+                    value={filterStatus}
+                    onChange={(e) => setFilterStatus(e.target.value)}
+                    className="text-xs bg-transparent text-ink font-medium cursor-pointer focus:outline-none"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="planned">Planned</option>
+                    <option value="in_progress">In Progress</option>
+                    <option value="completed">Completed</option>
+                    <option value="delayed">Delayed</option>
+                  </select>
+                </div>
+              </div>
             </div>
 
-            {/* Right Controls: Search & Status Filter */}
-            <div className="flex items-center gap-2">
-              {/* Search Bar */}
-              <div className="relative flex-1 md:w-48">
-                <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filter milestones…"
-                  className="w-full text-xs pl-8 pr-3 py-1.5 bg-slate-50 border border-border rounded-xl focus:outline-none focus:bg-white focus:border-blue"
-                />
+            {/* Status Dot Legend + Baseline Snapshot Timestamp */}
+            <div className="pt-2 border-t border-border/60 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+              <div className="flex items-center gap-3.5 flex-wrap" aria-label="Milestone status legend">
+                <span className="font-semibold text-slate">Legend:</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-slate-500" aria-hidden="true" /> Planned
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-blue" aria-hidden="true" /> In Progress
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" /> Completed
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-rose-500" aria-hidden="true" /> Delayed
+                </span>
+                {showBaseline && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-3.5 h-2 rounded border border-dashed border-slate-400 bg-slate-100" aria-hidden="true" /> Baseline
+                  </span>
+                )}
               </div>
 
-              {/* Status Filter */}
-              <div className="flex items-center gap-1 bg-slate-50 border border-border px-2.5 py-1.5 rounded-xl">
-                <Filter size={12} className="text-muted" />
-                <select
-                  value={filterStatus}
-                  onChange={(e) => setFilterStatus(e.target.value)}
-                  className="text-xs bg-transparent text-ink font-medium cursor-pointer focus:outline-none"
-                >
-                  <option value="all">All Statuses</option>
-                  <option value="planned">Planned</option>
-                  <option value="in_progress">In Progress</option>
-                  <option value="completed">Completed</option>
-                  <option value="delayed">Delayed</option>
-                </select>
+              <div className="text-[11px] text-muted">
+                {lastBaselineSavedAt
+                  ? `Baseline snapshot: ${formatAppDateTime(lastBaselineSavedAt)}`
+                  : hasAnyBaseline
+                  ? "Baseline snapshot active"
+                  : "No baseline snapshot saved yet"}
               </div>
             </div>
           </div>
@@ -531,6 +737,8 @@ export function RoadmapView({
             showBaseline={showBaseline}
             searchQuery={searchQuery}
             filterStatus={filterStatus}
+            collapseSignal={collapseSignal}
+            fitAllSeq={fitAllSeq}
             initialSelectedMilestoneId={initialSelectedMilestoneId}
             onRefreshData={handleRefresh}
             onAddMilestoneClick={(goalId) => {

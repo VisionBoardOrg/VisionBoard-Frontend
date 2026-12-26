@@ -5,6 +5,7 @@ import { z } from "zod";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { sendVerificationEmail } from "@/lib/email-verification";
 import { syncUserToResend } from "@/lib/resend-sync";
+import { getSafeCallbackUrl } from "@/lib/safe-redirect";
 
 const registerSchema = z.object({
   name: z.string().min(1).max(100),
@@ -18,6 +19,7 @@ const registerSchema = z.object({
       (p) => /[^a-zA-Z]/.test(p),
       "Password must contain at least one number or symbol"
     ),
+  callbackUrl: z.string().max(512).optional(),
 });
 
 export async function POST(request: NextRequest) {
@@ -41,7 +43,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { name, email, password } = parsed.data;
+    const { name, email, password, callbackUrl } = parsed.data;
+    const safeCallback = getSafeCallbackUrl(callbackUrl, "");
 
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) {
@@ -58,13 +61,14 @@ export async function POST(request: NextRequest) {
       select: { id: true, name: true, email: true },
     });
 
-    // Send verification email in background
+    // Send verification email in background (preserving pending invite callbackUrl if present)
     const { origin } = new URL(request.url);
     sendVerificationEmail({
       userId: user.id,
       email: user.email,
       name: user.name,
       origin,
+      callbackUrl: safeCallback || undefined,
     }).catch((err) => console.error("[register] Failed to dispatch verification email:", err));
 
     // Sync user to Resend audience in background
@@ -74,7 +78,17 @@ export async function POST(request: NextRequest) {
       name: user.name,
     }).catch((err) => console.error("[register] Failed to sync user to Resend:", err));
 
-    return NextResponse.json({ user }, { status: 201 });
+    const response = NextResponse.json({ user }, { status: 201 });
+    if (safeCallback.startsWith("/invite/")) {
+      response.cookies.set("vb_pending_invite", safeCallback, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
+        path: "/",
+        maxAge: 60 * 60 * 24,
+      });
+    }
+    return response;
   } catch (err) {
     console.error("[register]", err);
     return NextResponse.json({ error: "Registration failed." }, { status: 500 });

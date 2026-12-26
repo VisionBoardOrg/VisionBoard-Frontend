@@ -47,6 +47,7 @@ export function buildCsp(
     "'report-sample'",
     "https://js.stripe.com",
     "https://static.cloudflareinsights.com",
+    "https://va.vercel-scripts.com",
   ]
     .filter(Boolean)
     .join(" ");
@@ -70,6 +71,8 @@ export function buildCsp(
     "https://api.resend.com",
     "https://cloudflareinsights.com",
     "https://static.cloudflareinsights.com",
+    "https://va.vercel-scripts.com",
+    "https://vitals.vercel-insights.com",
     wsOrigin,
   ].filter(Boolean);
 

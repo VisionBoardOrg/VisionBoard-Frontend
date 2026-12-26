@@ -4,19 +4,23 @@ import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import Image from "@tiptap/extension-image";
-import { useState, useRef, useEffect, useCallback } from "react";
+import NextImage from "next/image";
+import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import {
   Bold,
   Italic,
+  Underline as UnderlineIcon,
   Strikethrough,
   Code,
   FileCode2,
   Heading1,
   Heading2,
+  Heading3,
   List,
   ListOrdered,
   Quote,
+  Minus,
   Save,
   ArrowLeft,
   Loader2,
@@ -29,13 +33,35 @@ import {
   Unlink,
   CheckCircle2,
   Circle,
+  Download,
+  Printer,
+  MoreHorizontal,
+  Copy,
+  MessageCircle,
+  Send,
+  Pencil,
 } from "lucide-react";
 import { ImportDocButton } from "@/components/docs/ImportDocButton";
+import { MentionInput, renderMentionedBody } from "@/components/ui/MentionInput";
 import { useConfirm } from "@/context/ConfirmContext";
 import { useToast } from "@/context/ToastContext";
+import { formatAppDateTime } from "@/lib/format-date";
 
-interface DocEditorProps {
+export interface DocCommentItem {
+  id: string;
+  body: string;
+  createdAt: string;
+  author: {
+    id: string;
+    name: string | null;
+    image: string | null;
+  };
+}
+
+export interface DocEditorProps {
   workspaceId: string;
+  currentUserId?: string;
+  isAdmin?: boolean;
   initialData?: {
     id?: string;
     title: string;
@@ -44,14 +70,100 @@ interface DocEditorProps {
     linkedMilestoneId?: string | null;
     linkedTaskId?: string | null;
   };
+  initialComments?: DocCommentItem[];
   goals?: { id: string; title: string }[];
   milestones?: { id: string; title: string; goalTitle?: string | null }[];
   tasks?: { id: string; title: string }[];
 }
 
+interface TiptapJsonNode {
+  type?: string;
+  text?: string;
+  attrs?: Record<string, unknown>;
+  marks?: Array<{ type: string; attrs?: Record<string, unknown> }>;
+  content?: TiptapJsonNode[];
+}
+
+function tiptapNodeToMarkdown(node: TiptapJsonNode, listDepth = 0): string {
+  const children = node.content ?? [];
+  switch (node.type) {
+    case "doc":
+      return children.map((c) => tiptapNodeToMarkdown(c)).filter(Boolean).join("\n\n");
+    case "paragraph":
+      return children.map((c) => tiptapNodeToMarkdown(c)).join("");
+    case "heading": {
+      const level = Math.min(6, Math.max(1, Number(node.attrs?.level ?? 1)));
+      return `${"#".repeat(level)} ${children.map((c) => tiptapNodeToMarkdown(c)).join("")}`;
+    }
+    case "bulletList":
+      return children
+        .map((item) => {
+          const indent = "  ".repeat(listDepth);
+          const body = (item.content ?? [])
+            .map((c) => tiptapNodeToMarkdown(c, listDepth + 1))
+            .join("\n");
+          return `${indent}- ${body}`;
+        })
+        .join("\n");
+    case "orderedList":
+      return children
+        .map((item, idx) => {
+          const indent = "  ".repeat(listDepth);
+          const body = (item.content ?? [])
+            .map((c) => tiptapNodeToMarkdown(c, listDepth + 1))
+            .join("\n");
+          return `${indent}${idx + 1}. ${body}`;
+        })
+        .join("\n");
+    case "listItem":
+      return children.map((c) => tiptapNodeToMarkdown(c, listDepth)).join("\n");
+    case "blockquote":
+      return children
+        .map((c) => tiptapNodeToMarkdown(c))
+        .join("\n\n")
+        .split("\n")
+        .map((line) => `> ${line}`)
+        .join("\n");
+    case "codeBlock": {
+      const lang = typeof node.attrs?.language === "string" ? node.attrs.language : "";
+      const code = children.map((c) => c.text ?? "").join("");
+      return `\`\`\`${lang}\n${code}\n\`\`\``;
+    }
+    case "horizontalRule":
+      return "---";
+    case "hardBreak":
+      return "  \n";
+    case "image": {
+      const alt = typeof node.attrs?.alt === "string" ? node.attrs.alt : "Image";
+      const src = typeof node.attrs?.src === "string" ? node.attrs.src : "";
+      if (src.startsWith("data:")) return `![${alt}](embedded-image)`;
+      return `![${alt}](${src})`;
+    }
+    case "text": {
+      let text = node.text ?? "";
+      for (const mark of node.marks ?? []) {
+        if (mark.type === "code") text = `\`${text}\``;
+        if (mark.type === "bold") text = `**${text}**`;
+        if (mark.type === "italic") text = `*${text}*`;
+        if (mark.type === "strike") text = `~~${text}~~`;
+        if (mark.type === "underline") text = `<u>${text}</u>`;
+        if (mark.type === "link" && typeof mark.attrs?.href === "string") {
+          text = `[${text}](${mark.attrs.href})`;
+        }
+      }
+      return text;
+    }
+    default:
+      return children.map((c) => tiptapNodeToMarkdown(c, listDepth)).join("");
+  }
+}
+
 export function DocEditor({
   workspaceId,
+  currentUserId,
+  isAdmin = false,
   initialData,
+  initialComments = [],
   goals = [],
   milestones = [],
   tasks = [],
@@ -73,6 +185,17 @@ export function DocEditor({
   const [error, setError] = useState("");
   const [imgUploading, setImgUploading] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [duplicating, setDuplicating] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [textSnapshot, setTextSnapshot] = useState("");
+
+  // Comments state
+  const [comments, setComments] = useState<DocCommentItem[]>(initialComments);
+  const [newComment, setNewComment] = useState("");
+  const [postingComment, setPostingComment] = useState(false);
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editingCommentBody, setEditingCommentBody] = useState("");
+  const [savingCommentEdit, setSavingCommentEdit] = useState(false);
 
   // Inline link editor popover state
   const [linkPopoverOpen, setLinkPopoverOpen] = useState(false);
@@ -81,6 +204,7 @@ export function DocEditor({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isSavingRef = useRef(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
 
   const editor = useEditor({
     immediatelyRender: false,
@@ -99,11 +223,42 @@ export function DocEditor({
           "[&_img]:rounded-xl [&_img]:max-w-full [&_img]:my-3 [&_img]:border [&_img]:border-border",
       },
     },
-    onUpdate: () => {
+    onCreate: ({ editor: ed }) => {
+      setTextSnapshot(ed.getText());
+    },
+    onUpdate: ({ editor: ed }) => {
+      setTextSnapshot(ed.getText());
       setIsDirty(true);
       setSaveState("unsaved");
     },
   });
+
+  const wordStats = useMemo(() => {
+    const trimmed = textSnapshot.trim();
+    const words = trimmed ? trimmed.split(/\s+/).length : 0;
+    const chars = textSnapshot.length;
+    const readMin = Math.max(1, Math.ceil(words / 200));
+    return { words, chars, readMin };
+  }, [textSnapshot]);
+
+  // Close More menu on outside click / Escape
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    function onDown(e: MouseEvent) {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setMoreMenuOpen(false);
+    }
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [moreMenuOpen]);
 
   const performSave = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -220,6 +375,74 @@ export function DocEditor({
     router.push(`/workspace/${workspaceId}/docs`);
   }
 
+  async function handleCopyLink() {
+    if (!docId) return;
+    const url = `${window.location.origin}/workspace/${workspaceId}/docs/${docId}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast({ title: "Document link copied", type: "success", duration: 2200 });
+    } catch {
+      toast({ title: "Failed to copy link", type: "error" });
+    }
+  }
+
+  function handleExportMarkdown() {
+    setMoreMenuOpen(false);
+    if (!editor) return;
+    const docTitle = title.trim() || "Untitled Document";
+    const bodyMd = tiptapNodeToMarkdown(editor.getJSON() as TiptapJsonNode);
+    const fullMd = `# ${docTitle}\n\n${bodyMd}\n`;
+    const slug =
+      docTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/(^-|-$)/g, "") || "document";
+    const blob = new Blob([fullMd], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${slug}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast({ title: "Exported Markdown (.md)", type: "success", duration: 2200 });
+  }
+
+  function handlePrintPdf() {
+    setMoreMenuOpen(false);
+    window.print();
+  }
+
+  async function handleDuplicateDoc() {
+    setMoreMenuOpen(false);
+    if (!editor || duplicating) return;
+    setDuplicating(true);
+    try {
+      const res = await fetch("/api/documents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspaceId,
+          title: `${title.trim() || "Untitled Document"} (Copy)`.slice(0, 255),
+          content: editor.getJSON(),
+          linkedGoalId: linkedGoalId || null,
+          linkedMilestoneId: linkedMilestoneId || null,
+          linkedTaskId: linkedTaskId || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.document?.id) {
+        setError(data.error || "Failed to duplicate document.");
+        return;
+      }
+      toast({ title: "Document duplicated", type: "success" });
+      router.push(`/workspace/${workspaceId}/docs/${data.document.id}`);
+    } catch {
+      setError("Network error duplicating document.");
+    } finally {
+      setDuplicating(false);
+    }
+  }
+
   // ── Image insertion ──
   function triggerImagePicker() {
     fileInputRef.current?.click();
@@ -317,6 +540,7 @@ export function DocEditor({
   }
 
   async function handleDelete() {
+    setMoreMenuOpen(false);
     if (!docId || deleting) return;
     const ok = await confirmDialog({
       title: `Delete "${title || "Untitled Document"}"?`,
@@ -347,6 +571,90 @@ export function DocEditor({
     }
   }
 
+  // ── Document Comments & @Mentions ──
+  async function handlePostComment() {
+    if (!docId || !newComment.trim() || postingComment) return;
+    setPostingComment(true);
+    try {
+      const res = await fetch("/api/comments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          body: newComment.trim(),
+          entityType: "document",
+          documentId: docId,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.comment) {
+        toast({ title: data.error ?? "Failed to post comment", type: "error" });
+        return;
+      }
+      setComments((prev) => [
+        ...prev,
+        {
+          id: data.comment.id,
+          body: data.comment.body,
+          createdAt: data.comment.createdAt,
+          author: data.comment.author,
+        },
+      ]);
+      setNewComment("");
+    } catch {
+      toast({ title: "Network error posting comment", type: "error" });
+    } finally {
+      setPostingComment(false);
+    }
+  }
+
+  async function handleSaveCommentEdit(commentId: string) {
+    if (!editingCommentBody.trim() || savingCommentEdit) return;
+    setSavingCommentEdit(true);
+    try {
+      const res = await fetch(`/api/comments/${commentId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ body: editingCommentBody.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.comment) {
+        toast({ title: data.error ?? "Failed to update comment", type: "error" });
+        return;
+      }
+      setComments((prev) =>
+        prev.map((c) => (c.id === commentId ? { ...c, body: data.comment.body } : c))
+      );
+      setEditingCommentId(null);
+      setEditingCommentBody("");
+    } catch {
+      toast({ title: "Network error updating comment", type: "error" });
+    } finally {
+      setSavingCommentEdit(false);
+    }
+  }
+
+  async function handleDeleteComment(commentId: string) {
+    const ok = await confirmDialog({
+      title: "Delete comment?",
+      description: "This comment will be permanently removed.",
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
+
+    try {
+      const res = await fetch(`/api/comments/${commentId}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast({ title: data.error ?? "Failed to delete comment", type: "error" });
+        return;
+      }
+      setComments((prev) => prev.filter((c) => c.id !== commentId));
+    } catch {
+      toast({ title: "Network error deleting comment", type: "error" });
+    }
+  }
+
   if (!editor) {
     return (
       <div
@@ -365,10 +673,12 @@ export function DocEditor({
     );
   }
 
+  const supportsUnderline = typeof editor.commands.toggleUnderline === "function";
+
   return (
-    <div className="max-w-4xl mx-auto space-y-4">
+    <div className="max-w-4xl mx-auto space-y-5">
       {/* Top controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
         <button
           type="button"
           onClick={() => void handleBackToDocs()}
@@ -406,23 +716,85 @@ export function DocEditor({
             )}
           </span>
 
-          {/* Delete — only shown when editing an existing doc */}
+          {/* Copy link */}
           {docId && (
             <button
               type="button"
-              onClick={() => void handleDelete()}
-              disabled={deleting}
-              title="Delete document"
-              className="flex items-center gap-1.5 text-sm text-danger hover:bg-red-50 border border-red-200 rounded-xl px-3 py-2 transition-colors disabled:opacity-50 cursor-pointer"
+              onClick={() => void handleCopyLink()}
+              title="Copy document link"
+              className="flex items-center gap-1.5 text-xs font-semibold text-ink bg-white border border-border hover:bg-offwhite rounded-xl px-3 py-2 transition-colors cursor-pointer"
             >
-              {deleting ? (
-                <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-              ) : (
-                <Trash2 size={14} aria-hidden="true" />
-              )}
-              Delete
+              <Link2 size={13} aria-hidden="true" /> Copy link
             </button>
           )}
+
+          {/* Export Markdown */}
+          <button
+            type="button"
+            onClick={handleExportMarkdown}
+            title="Export as Markdown (.md)"
+            className="flex items-center gap-1.5 text-xs font-semibold text-ink bg-white border border-border hover:bg-offwhite rounded-xl px-3 py-2 transition-colors cursor-pointer"
+          >
+            <Download size={13} aria-hidden="true" /> Export .md
+          </button>
+
+          {/* Secondary actions menu (Print/PDF, Duplicate, and separated Delete) */}
+          <div className="relative" ref={moreMenuRef}>
+            <button
+              type="button"
+              onClick={() => setMoreMenuOpen((prev) => !prev)}
+              aria-label="More document actions"
+              aria-expanded={moreMenuOpen}
+              className="p-2 rounded-xl bg-white border border-border text-slate hover:text-ink hover:bg-offwhite transition-colors cursor-pointer"
+            >
+              <MoreHorizontal size={16} aria-hidden="true" />
+            </button>
+
+            {moreMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 top-full mt-1.5 w-48 bg-white border border-border rounded-xl shadow-lg py-1 z-30 text-xs"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={handlePrintPdf}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-ink hover:bg-offwhite transition-colors cursor-pointer text-left"
+                >
+                  <Printer size={13} className="text-muted" aria-hidden="true" />
+                  Print / Save as PDF
+                </button>
+                {docId && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={duplicating}
+                    onClick={() => void handleDuplicateDoc()}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-ink hover:bg-offwhite transition-colors cursor-pointer text-left disabled:opacity-50"
+                  >
+                    <Copy size={13} className="text-muted" aria-hidden="true" />
+                    {duplicating ? "Duplicating…" : "Duplicate document"}
+                  </button>
+                )}
+                {docId && (
+                  <>
+                    <div className="my-1 border-t border-border/70" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={deleting}
+                      onClick={() => void handleDelete()}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-danger hover:bg-red-50 transition-colors cursor-pointer text-left disabled:opacity-50"
+                    >
+                      <Trash2 size={13} aria-hidden="true" />
+                      {deleting ? "Deleting…" : "Delete document"}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={() => {
@@ -453,8 +825,8 @@ export function DocEditor({
 
       {/* Document container */}
       <div className="bg-white rounded-2xl border border-border overflow-hidden shadow-sm">
-        {/* Entity linking toolbar */}
-        <div className="p-4 border-b border-border bg-offwhite flex flex-wrap gap-3 sm:gap-4 items-center">
+        {/* Entity linking toolbar — uniform select widths */}
+        <div className="p-4 border-b border-border bg-offwhite flex flex-wrap gap-3 sm:gap-4 items-center print:hidden">
           <div className="flex items-center gap-2 min-w-0 max-w-full">
             <label
               htmlFor="doc-link-goal"
@@ -470,7 +842,7 @@ export function DocEditor({
                 setIsDirty(true);
                 setSaveState("unsaved");
               }}
-              className="text-xs bg-white border border-border rounded-lg px-2.5 py-1.5 text-ink focus:outline-none focus:ring-1 focus:ring-blue cursor-pointer max-w-full min-w-0 truncate"
+              className="w-44 sm:w-52 text-xs bg-white border border-border rounded-lg px-2.5 py-1.5 text-ink focus:outline-none focus:ring-2 focus:ring-blue/25 focus:border-blue cursor-pointer truncate"
             >
               <option value="">None</option>
               {goals.map((g) => (
@@ -496,7 +868,7 @@ export function DocEditor({
                 setIsDirty(true);
                 setSaveState("unsaved");
               }}
-              className="text-xs bg-white border border-border rounded-lg px-2.5 py-1.5 text-ink focus:outline-none focus:ring-1 focus:ring-blue cursor-pointer max-w-full min-w-0 truncate"
+              className="w-44 sm:w-52 text-xs bg-white border border-border rounded-lg px-2.5 py-1.5 text-ink focus:outline-none focus:ring-2 focus:ring-blue/25 focus:border-blue cursor-pointer truncate"
             >
               <option value="">None</option>
               {milestones.map((m) => (
@@ -523,7 +895,7 @@ export function DocEditor({
                   setIsDirty(true);
                   setSaveState("unsaved");
                 }}
-                className="text-xs bg-white border border-border rounded-lg px-2.5 py-1.5 text-ink focus:outline-none focus:ring-1 focus:ring-blue cursor-pointer max-w-full min-w-0 truncate"
+                className="w-44 sm:w-52 text-xs bg-white border border-border rounded-lg px-2.5 py-1.5 text-ink focus:outline-none focus:ring-2 focus:ring-blue/25 focus:border-blue cursor-pointer truncate"
               >
                 <option value="">None</option>
                 {tasks.map((t) => (
@@ -553,9 +925,13 @@ export function DocEditor({
         </div>
 
         {/* Formatting toolbar */}
-        <div className="px-6 py-2 border-b border-border flex flex-wrap items-center gap-0.5 relative">
+        <div
+          role="toolbar"
+          aria-label="Document formatting"
+          className="px-6 py-2 border-b border-border flex flex-wrap items-center gap-0.5 relative print:hidden"
+        >
           <ToolbarBtn
-            active={false}
+            toggle={false}
             disabled={!editor.can().undo()}
             onClick={() => editor.chain().focus().undo().run()}
             title="Undo"
@@ -563,7 +939,7 @@ export function DocEditor({
             <Undo2 size={15} aria-hidden="true" />
           </ToolbarBtn>
           <ToolbarBtn
-            active={false}
+            toggle={false}
             disabled={!editor.can().redo()}
             onClick={() => editor.chain().focus().redo().run()}
             title="Redo"
@@ -571,7 +947,7 @@ export function DocEditor({
             <Redo2 size={15} aria-hidden="true" />
           </ToolbarBtn>
 
-          <div className="w-px h-4 bg-border mx-1" />
+          <span role="separator" aria-orientation="vertical" className="w-px h-4 bg-border mx-1" />
 
           <ToolbarBtn
             active={editor.isActive("bold")}
@@ -587,6 +963,15 @@ export function DocEditor({
           >
             <Italic size={15} aria-hidden="true" />
           </ToolbarBtn>
+          {supportsUnderline && (
+            <ToolbarBtn
+              active={editor.isActive("underline")}
+              onClick={() => editor.chain().focus().toggleUnderline().run()}
+              title="Underline"
+            >
+              <UnderlineIcon size={15} aria-hidden="true" />
+            </ToolbarBtn>
+          )}
           <ToolbarBtn
             active={editor.isActive("strike")}
             onClick={() => editor.chain().focus().toggleStrike().run()}
@@ -609,7 +994,7 @@ export function DocEditor({
             <FileCode2 size={15} aria-hidden="true" />
           </ToolbarBtn>
 
-          <div className="w-px h-4 bg-border mx-1" />
+          <span role="separator" aria-orientation="vertical" className="w-px h-4 bg-border mx-1" />
 
           <ToolbarBtn
             active={editor.isActive("heading", { level: 1 })}
@@ -625,8 +1010,15 @@ export function DocEditor({
           >
             <Heading2 size={15} aria-hidden="true" />
           </ToolbarBtn>
+          <ToolbarBtn
+            active={editor.isActive("heading", { level: 3 })}
+            onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
+            title="Heading 3"
+          >
+            <Heading3 size={15} aria-hidden="true" />
+          </ToolbarBtn>
 
-          <div className="w-px h-4 bg-border mx-1" />
+          <span role="separator" aria-orientation="vertical" className="w-px h-4 bg-border mx-1" />
 
           <ToolbarBtn
             active={editor.isActive("bulletList")}
@@ -649,8 +1041,15 @@ export function DocEditor({
           >
             <Quote size={15} aria-hidden="true" />
           </ToolbarBtn>
+          <ToolbarBtn
+            toggle={false}
+            onClick={() => editor.chain().focus().setHorizontalRule().run()}
+            title="Horizontal divider"
+          >
+            <Minus size={15} aria-hidden="true" />
+          </ToolbarBtn>
 
-          <div className="w-px h-4 bg-border mx-1" />
+          <span role="separator" aria-orientation="vertical" className="w-px h-4 bg-border mx-1" />
 
           <ToolbarBtn
             active={editor.isActive("link") || linkPopoverOpen}
@@ -661,7 +1060,7 @@ export function DocEditor({
           </ToolbarBtn>
           {editor.isActive("link") && (
             <ToolbarBtn
-              active={false}
+              toggle={false}
               onClick={() => editor.chain().focus().unsetLink().run()}
               title="Remove link"
             >
@@ -671,7 +1070,7 @@ export function DocEditor({
 
           {/* Image insert button */}
           <ToolbarBtn
-            active={false}
+            toggle={false}
             onClick={triggerImagePicker}
             title="Insert image from device"
             loading={imgUploading}
@@ -683,7 +1082,7 @@ export function DocEditor({
             )}
           </ToolbarBtn>
 
-          <div className="w-px h-4 bg-border mx-1" />
+          <span role="separator" aria-orientation="vertical" className="w-px h-4 bg-border mx-1" />
 
           {/* Import doc button */}
           <ImportDocButton
@@ -750,33 +1149,193 @@ export function DocEditor({
           <EditorContent editor={editor} />
         </div>
 
-        {/* Hints */}
-        <div className="px-6 pb-4 flex flex-col gap-1">
+        {/* Footer: Word Count & Hints */}
+        <div className="px-6 py-3.5 border-t border-border/70 bg-offwhite/50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 print:hidden">
+          <div className="text-xs font-medium text-slate flex items-center gap-2 flex-wrap">
+            <span>{wordStats.words.toLocaleString()} word{wordStats.words !== 1 ? "s" : ""}</span>
+            <span>·</span>
+            <span>{wordStats.chars.toLocaleString()} character{wordStats.chars !== 1 ? "s" : ""}</span>
+            <span>·</span>
+            <span>~{wordStats.readMin} min read</span>
+          </div>
           <p className="text-[11px] text-muted">
-            Tip: Press <kbd className="px-1 py-0.5 bg-offwhite border border-border rounded text-[10px]">Ctrl/Cmd + S</kbd> to save anytime. Changes to existing documents autosave automatically.
-          </p>
-          <p className="text-[11px] text-muted">
-            Click <ImagePlus size={10} className="inline" aria-hidden="true" /> to insert an image
-            from your device (max 5 MB). Click{" "}
-            <Upload size={10} className="inline" aria-hidden="true" /> to import a{" "}
-            <strong>.pdf, .docx, .xlsx, .csv, .txt, .md, .html, .json,</strong> or{" "}
-            <strong>.rtf</strong> file as a new document.
+            <kbd className="px-1 py-0.5 bg-white border border-border rounded text-[10px]">Ctrl/Cmd + S</kbd> saves immediately · Autosave active ·{" "}
+            <ImagePlus size={10} className="inline" aria-hidden="true" /> images up to 5 MB ·{" "}
+            <Upload size={10} className="inline" aria-hidden="true" /> imports .pdf, .docx, .xlsx, .csv, .md, .txt
           </p>
         </div>
       </div>
+
+      {/* Document Comments & @Mentions */}
+      {docId && (
+        <section
+          aria-labelledby="doc-comments-heading"
+          className="bg-white rounded-2xl border border-border p-6 space-y-4 shadow-sm print:hidden"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2
+              id="doc-comments-heading"
+              className="text-sm font-bold text-ink flex items-center gap-2"
+            >
+              <MessageCircle size={16} className="text-blue" aria-hidden="true" />
+              Comments ({comments.length})
+            </h2>
+            <span className="text-xs text-muted">Type @ to mention teammates</span>
+          </div>
+
+          {comments.length === 0 ? (
+            <p className="text-xs text-muted py-2">
+              No comments on this document yet. Start a discussion or @mention a teammate below.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {comments.map((c) => {
+                const canEdit = currentUserId === c.author.id;
+                const canRemove = canEdit || isAdmin;
+                const isEditingThis = editingCommentId === c.id;
+                return (
+                  <div
+                    key={c.id}
+                    className="rounded-xl border border-border/80 bg-offwhite/50 p-3.5 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {c.author.image ? (
+                          <NextImage
+                            src={c.author.image}
+                            alt={c.author.name ?? "Author"}
+                            width={22}
+                            height={22}
+                            unoptimized
+                            className="w-5.5 h-5.5 rounded-full object-cover border border-border shrink-0"
+                          />
+                        ) : (
+                          <span
+                            aria-hidden="true"
+                            className="w-5.5 h-5.5 rounded-full bg-blue-faint text-blue text-[10px] font-bold flex items-center justify-center shrink-0 uppercase"
+                          >
+                            {(c.author.name ?? "U")[0]}
+                          </span>
+                        )}
+                        <span className="text-xs font-semibold text-ink truncate">
+                          {c.author.name ?? "Teammate"}
+                        </span>
+                        <time
+                          dateTime={c.createdAt}
+                          className="text-[11px] text-muted shrink-0"
+                        >
+                          {formatAppDateTime(c.createdAt)}
+                        </time>
+                      </div>
+
+                      {(canEdit || canRemove) && !isEditingThis && (
+                        <div className="flex items-center gap-1 shrink-0">
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingCommentId(c.id);
+                                setEditingCommentBody(c.body);
+                              }}
+                              aria-label="Edit comment"
+                              className="p-1 rounded-md text-muted hover:text-ink hover:bg-white transition-colors cursor-pointer"
+                            >
+                              <Pencil size={12} aria-hidden="true" />
+                            </button>
+                          )}
+                          {canRemove && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteComment(c.id)}
+                              aria-label="Delete comment"
+                              className="p-1 rounded-md text-muted hover:text-danger hover:bg-red-50 transition-colors cursor-pointer"
+                            >
+                              <Trash2 size={12} aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {isEditingThis ? (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={editingCommentBody}
+                          onChange={(e) => setEditingCommentBody(e.target.value)}
+                          aria-label="Edit comment text"
+                          className="flex-1 text-xs bg-white border border-border rounded-lg px-3 py-1.5 text-ink focus:outline-none focus:border-blue"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingCommentEdit || !editingCommentBody.trim()}
+                          onClick={() => void handleSaveCommentEdit(c.id)}
+                          className="px-3 py-1.5 bg-blue text-white text-xs font-semibold rounded-lg hover:bg-blue-mid disabled:opacity-50 cursor-pointer"
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCommentId(null);
+                            setEditingCommentBody("");
+                          }}
+                          className="px-2.5 py-1.5 text-xs text-slate hover:text-ink cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="text-sm text-ink leading-relaxed break-words">
+                        {renderMentionedBody(c.body)}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="flex items-center gap-2 pt-1">
+            <MentionInput
+              value={newComment}
+              onChange={setNewComment}
+              onSubmit={() => void handlePostComment()}
+              workspaceId={workspaceId}
+              placeholder="Add a comment on this doc… (Type @ to mention someone)"
+              disabled={postingComment}
+            />
+            <button
+              type="button"
+              disabled={postingComment || !newComment.trim()}
+              onClick={() => void handlePostComment()}
+              className="inline-flex items-center gap-1.5 bg-blue text-white rounded-xl px-4 py-2 text-sm font-semibold hover:bg-blue-mid transition-colors disabled:opacity-50 cursor-pointer shrink-0"
+            >
+              {postingComment ? (
+                <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <Send size={14} aria-hidden="true" />
+              )}
+              Comment
+            </button>
+          </div>
+        </section>
+      )}
     </div>
   );
 }
 
 function ToolbarBtn({
-  active,
+  active = false,
+  toggle = true,
   onClick,
   title,
   children,
   loading,
   disabled,
 }: {
-  active: boolean;
+  active?: boolean;
+  toggle?: boolean;
   onClick: () => void;
   title: string;
   children: React.ReactNode;
@@ -789,9 +1348,9 @@ function ToolbarBtn({
       onClick={onClick}
       title={title}
       aria-label={title}
-      aria-pressed={active}
+      {...(toggle ? { "aria-pressed": active } : {})}
       disabled={loading || disabled}
-      className={`p-1.5 rounded-md text-slate hover:text-ink hover:bg-offwhite transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+      className={`min-w-7 min-h-7 p-1.5 rounded-md text-slate hover:text-ink hover:bg-offwhite transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
         active ? "bg-blue-faint text-blue" : ""
       }`}
     >

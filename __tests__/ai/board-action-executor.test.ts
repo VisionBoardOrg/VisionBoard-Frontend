@@ -189,7 +189,7 @@ describe("board-action-executor", () => {
       expect(results[0].message).toContain("Assigned Grace to \"Skill Development\"");
       expect(results[0].undoData?.prevAssignees).toEqual([]);
       expect(prisma.taskAssignment.createMany).toHaveBeenCalledWith({
-        data: [{ taskId: "task-skill-1", userId: "usr-grace", role: "owner" }],
+        data: [{ taskId: "task-skill-1", userId: "usr-grace", role: "owner", assignedById: "usr-owner-1" }],
         skipDuplicates: true,
       });
     });
@@ -459,7 +459,7 @@ describe("board-action-executor", () => {
       expect(undoResult.success).toBe(true);
       expect(undoResult.message).toContain("Reverted assignment");
       expect(prisma.taskAssignment.createMany).toHaveBeenCalledWith({
-        data: [{ taskId: "task-skill-1", userId: "usr-previous", role: "owner" }],
+        data: [{ taskId: "task-skill-1", userId: "usr-previous", role: "owner", assignedById: "usr-owner-1" }],
         skipDuplicates: true,
       });
     });

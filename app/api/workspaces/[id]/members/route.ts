@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { checkPlanLimit } from "@/lib/plan-limits";
 import { sendWorkspaceInviteEmail } from "@/lib/workspace-invite-email";
 import { createNotification } from "@/lib/notifications";
+import { removeWorkspaceMember } from "@/lib/workspace-member-removal";
 import { z } from "zod";
 import crypto from "crypto";
 
@@ -227,7 +228,7 @@ export async function POST(
   }
 }
 
-// Cancel or delete pending invite
+// Cancel pending invite (?inviteId=...) OR remove active workspace member (?userId=...)
 export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -241,9 +242,18 @@ export async function DELETE(
     const { id: workspaceId } = await params;
     const { searchParams } = new URL(request.url);
     const inviteId = searchParams.get("inviteId");
+    const userId = searchParams.get("userId");
+
+    if (userId) {
+      return await removeWorkspaceMember({
+        workspaceId,
+        actorUserId: session.user.id,
+        targetUserId: userId,
+      });
+    }
 
     if (!inviteId) {
-      return NextResponse.json({ error: "inviteId is required" }, { status: 400 });
+      return NextResponse.json({ error: "inviteId or userId is required" }, { status: 400 });
     }
 
     // Only admins and PMs may cancel invitations

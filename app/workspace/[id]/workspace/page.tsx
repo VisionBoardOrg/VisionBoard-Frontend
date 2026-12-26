@@ -1,17 +1,15 @@
 import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
-import {
-  RoleSwitcher,
-  type MemberRole,
-} from "@/components/workspace/RoleSwitcher";
 import { WorkspaceDashboardClient } from "@/components/workspace/WorkspaceDashboardClient";
+import { TeamMemberRow } from "@/components/workspace/TeamMemberRow";
 import { PLAN_LIMITS } from "@/lib/plan-limits";
 import {
   ROLE_LABELS,
   dashboardViewCookieName,
   resolveDashboardView,
 } from "@/lib/roles";
+import type { MemberRole } from "@/components/workspace/RoleSwitcher";
 import Link from "next/link";
 import {
   Building2, Users, ChevronRight, Crown,
@@ -158,112 +156,68 @@ export default async function WorkspacePage({ params }: WorkspacePageProps) {
         initialView={dashboardView}
       />
 
-      {/* Team roster — admin can change other non-owner members' roles */}
+      {/* Team roster — admin can change roles, remove members, or jump to invitations */}
       {isAdmin && (
         <section className="bg-white rounded-2xl border border-border p-6">
-          <div className="flex items-center gap-2 mb-5">
+          <div className="flex flex-wrap items-center gap-2 mb-5">
             <Users size={18} className="text-blue" aria-hidden="true" />
-            <h2 className="font-semibold text-ink">Team — Manage Roles</h2>
-            <span className="ml-auto text-xs text-muted">
-              {workspace.members.length} / {limits.members === null || (limits.members as number) < 0 ? "∞" : limits.members}
+            <h2 className="font-semibold text-ink">Team — Members &amp; Roles</h2>
+            <span className="text-xs text-muted">
+              ({workspace.members.length} / {limits.members === null || (limits.members as number) < 0 ? "∞" : limits.members})
             </span>
+            <Link
+              href={`/workspace/${id}/settings#team-members`}
+              className="ml-auto inline-flex items-center gap-1 rounded-xl border border-blue-light bg-blue-faint px-3 py-1.5 text-xs font-semibold text-blue hover:bg-blue hover:text-white transition-colors"
+            >
+              Invite teammates <ChevronRight size={13} aria-hidden="true" />
+            </Link>
           </div>
           <div className="space-y-3">
-            {workspace.members.map((m) => {
-              const memberRole = m.role as MemberRole;
-              const meta = ROLE_META[memberRole];
-              const isSelf = m.userId === session.user.id;
-              const isMemberOwner = m.userId === workspace.ownerId;
-              const canEditMemberRole = !isSelf && !isMemberOwner;
-
-              if (!canEditMemberRole) {
-                return (
-                  <div
-                    key={m.userId}
-                    className="flex items-center gap-3 p-4 rounded-xl border border-border bg-offwhite/30"
-                  >
-                    <div className="w-8 h-8 rounded-full bg-blue-light flex items-center justify-center text-blue font-bold text-sm uppercase shrink-0">
-                      {m.user.name?.[0] ?? "?"}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm font-medium text-ink truncate">
-                        {m.user.name}{isSelf && <span className="text-muted font-normal ml-1">(you)</span>}
-                      </div>
-                      <div className="text-xs text-muted truncate">{m.user.email}</div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {isMemberOwner && (
-                        <span className="inline-flex items-center gap-1 text-xs text-amber-600 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full font-medium">
-                          <Crown size={11} aria-hidden="true" /> Owner
-                        </span>
-                      )}
-                      <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${meta?.color ?? "bg-slate-100 text-slate-600"}`}>
-                        {meta?.label ?? memberRole}
-                      </span>
-                    </div>
-                  </div>
-                );
-              }
-
-              return (
-                <details key={m.userId} className="group rounded-xl border border-border overflow-hidden">
-                  <summary className="flex items-center gap-3 p-4 cursor-pointer hover:bg-offwhite transition-colors list-none">
-                    <div className="w-8 h-8 rounded-full bg-blue-light flex items-center justify-center text-blue font-bold text-sm uppercase shrink-0">
-                      {m.user.name?.[0] ?? "?"}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm font-medium text-ink truncate">
-                        {m.user.name}
-                      </div>
-                      <div className="text-xs text-muted truncate">{m.user.email}</div>
-                    </div>
-                    <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${meta?.color ?? "bg-slate-100 text-slate-600"}`}>
-                      {meta?.label ?? memberRole}
-                    </span>
-                    <ChevronRight size={14} className="text-muted group-open:rotate-90 transition-transform ml-1 shrink-0" aria-hidden="true" />
-                  </summary>
-                  <div className="border-t border-border px-4 py-4 bg-offwhite/40">
-                    <RoleSwitcher
-                      workspaceId={id}
-                      currentRole={memberRole}
-                      isAdmin={isAdmin}
-                      isOwner={isOwner}
-                      userId={session.user.id}
-                      targetUserId={m.userId}
-                      targetName={m.user.name ?? m.user.email}
-                    />
-                  </div>
-                </details>
-              );
-            })}
+            {workspace.members.map((m) => (
+              <TeamMemberRow
+                key={m.userId}
+                workspaceId={id}
+                member={m}
+                currentUserId={session.user.id}
+                workspaceOwnerId={workspace.ownerId}
+                viewerIsAdmin={isAdmin}
+                viewerIsOwner={isOwner}
+              />
+            ))}
           </div>
         </section>
       )}
 
-      {/* Ownership */}
-      <section className="bg-white rounded-2xl border border-border p-6">
-        <div className="flex items-center gap-2 mb-4">
-          <Crown size={16} className="text-amber-500" aria-hidden="true" />
-          <h2 className="font-semibold text-ink">Workspace Owner</h2>
-        </div>
-        <div className="flex items-center gap-3 p-3 rounded-xl bg-offwhite">
-          <div className="w-8 h-8 rounded-full bg-amber-100 flex items-center justify-center text-amber-600 font-bold text-sm uppercase">
-            {workspace.owner.name?.[0] ?? "?"}
+      {/* Ownership — only shown to non-admins since admins already see the Owner badge in Team above */}
+      {!isAdmin && (
+        <section className="bg-white rounded-2xl border border-border p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <Crown size={16} className="text-amber-500" aria-hidden="true" />
+            <h2 className="font-semibold text-ink">Workspace Owner</h2>
           </div>
-          <div className="min-w-0">
-            <div className="text-sm font-medium text-ink truncate">{workspace.owner.name}</div>
-            <div className="text-xs text-muted truncate">{workspace.owner.email}</div>
+          <div className="flex items-center gap-3 p-3 rounded-xl bg-offwhite">
+            <div className="w-8 h-8 rounded-full bg-amber-100 flex items-center justify-center text-amber-600 font-bold text-sm uppercase">
+              {workspace.owner.name?.[0] ?? "?"}
+            </div>
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-ink truncate">{workspace.owner.name}</div>
+              <div className="text-xs text-muted truncate">{workspace.owner.email}</div>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
-      {/* Upgrade CTA for non-enterprise */}
+      {/* Upgrade CTA — tailored to current plan tier so Growth users with unlimited credits aren't shown inaccurate copy */}
       {plan !== "enterprise" && (
         <section className="bg-blue-faint border border-blue-light rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center gap-4">
           <div className="flex-1">
-            <h2 className="font-semibold text-ink mb-1">Upgrade your plan</h2>
+            <h2 className="font-semibold text-ink mb-1">
+              {plan === "growth" ? "Need Enterprise controls?" : "Upgrade your plan"}
+            </h2>
             <p className="text-sm text-slate">
-              Unlock more AI credits, unlimited members, and priority support.
+              {plan === "growth"
+                ? "Add SSO/SAML, custom security policies, dedicated SLAs, and organization-wide governance on Enterprise."
+                : "Unlock more AI credits, expanded storage, unlimited members, and priority support."}
             </p>
           </div>
           <Link

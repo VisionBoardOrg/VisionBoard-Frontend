@@ -375,6 +375,7 @@ export async function dispatchTaskAssignmentNotification(params: {
   taskTitle: string;
   workspaceId: string;
   role?: "owner" | "contributor";
+  promoted?: boolean;
 }) {
   const {
     assigneeId,
@@ -384,6 +385,7 @@ export async function dispatchTaskAssignmentNotification(params: {
     taskTitle,
     workspaceId,
     role = "owner",
+    promoted = false,
   } = params;
   if (assigneeId === assignerId) return;
 
@@ -394,14 +396,20 @@ export async function dispatchTaskAssignmentNotification(params: {
     workspaceId,
     actorId: assignerId,
     type: "task_assigned",
-    title: isOwner ? "New task assigned to you" : "You were added to a task",
-    message: isOwner
-      ? `${assignerName} assigned you as owner of "${taskTitle}".`
-      : `${assignerName} added you as a contributor to "${taskTitle}".`,
+    title: promoted
+      ? "Promoted to task owner"
+      : isOwner
+        ? "New task assigned to you"
+        : "You were added to a task",
+    message: promoted
+      ? `${assignerName} promoted you to owner of "${taskTitle}".`
+      : isOwner
+        ? `${assignerName} assigned you as owner of "${taskTitle}".`
+        : `${assignerName} added you as a contributor to "${taskTitle}".`,
     entityType: "task",
     entityId: taskId,
     link: `/workspace/${workspaceId}/tasks?taskId=${taskId}`,
-    metadata: { taskId, taskTitle, role },
+    metadata: { taskId, taskTitle, role, promoted },
   });
 }
 

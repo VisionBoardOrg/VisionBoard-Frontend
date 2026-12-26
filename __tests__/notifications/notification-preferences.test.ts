@@ -10,6 +10,8 @@ import { Prisma } from "@prisma/client";
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    $queryRaw: vi.fn().mockResolvedValue([]),
+    $executeRaw: vi.fn().mockResolvedValue(1),
     notificationPreference: {
       findUnique: vi.fn(),
       findFirst: vi.fn(),
@@ -47,6 +49,8 @@ describe("notification-preferences", () => {
         id: "pref_1",
         userId: "user_1",
         emailEnabled: false,
+        inAppEnabled: true,
+        digestFrequency: "instant",
         tasks: true,
         mentions: true,
         comments: true,
@@ -63,6 +67,7 @@ describe("notification-preferences", () => {
       const result = await shouldSendEmailForNotification("user_1", "task_assigned");
       expect(result.shouldSend).toBe(false);
       expect(result.reason).toBe("master_email_disabled");
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
     });
 
     it("returns false when the specific category is disabled", async () => {
@@ -70,6 +75,8 @@ describe("notification-preferences", () => {
         id: "pref_1",
         userId: "user_1",
         emailEnabled: true,
+        inAppEnabled: true,
+        digestFrequency: "instant",
         tasks: false, // Tasks disabled
         mentions: true,
         comments: true,
@@ -93,6 +100,8 @@ describe("notification-preferences", () => {
         id: "pref_1",
         userId: "user_1",
         emailEnabled: true,
+        inAppEnabled: true,
+        digestFrequency: "instant",
         tasks: true,
         mentions: true,
         comments: true,
@@ -115,6 +124,8 @@ describe("notification-preferences", () => {
         id: "pref_1",
         userId: "user_1",
         emailEnabled: true,
+        inAppEnabled: true,
+        digestFrequency: "instant",
         tasks: true,
         mentions: true,
         comments: true,
@@ -142,6 +153,8 @@ describe("notification-preferences", () => {
         id: "pref_1",
         userId: "user_1",
         emailEnabled: true,
+        inAppEnabled: true,
+        digestFrequency: "instant",
         tasks: true,
         mentions: true,
         comments: true,
@@ -159,6 +172,8 @@ describe("notification-preferences", () => {
         id: "pref_1",
         userId: "user_1",
         emailEnabled: false,
+        inAppEnabled: true,
+        digestFrequency: "instant",
         tasks: true,
         mentions: true,
         comments: true,
@@ -196,6 +211,8 @@ describe("notification-preferences", () => {
         id: "pref_1",
         userId: "user_1",
         emailEnabled: false,
+        inAppEnabled: true,
+        digestFrequency: "instant",
         tasks: false,
         mentions: true,
         comments: true,
@@ -222,7 +239,7 @@ describe("notification-preferences", () => {
           tasks: false,
           typeOverrides: Prisma.JsonNull,
         },
-        create: {
+        create: expect.objectContaining({
           userId: "user_1",
           emailEnabled: false,
           tasks: false,
@@ -232,12 +249,56 @@ describe("notification-preferences", () => {
           quotasBilling: true,
           systemAlerts: true,
           typeOverrides: Prisma.JsonNull,
-        },
+        }),
       });
 
       expect(result.emailEnabled).toBe(false);
       expect(result.tasks).toBe(false);
       expect(result.typeOverrides).toBeNull();
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it("passes inAppEnabled and digestFrequency directly in upsert without raw SQL UPDATE", async () => {
+      vi.mocked(prisma.notificationPreference.upsert).mockResolvedValue({
+        id: "pref_1",
+        userId: "user_1",
+        emailEnabled: true,
+        inAppEnabled: false,
+        digestFrequency: "weekly",
+        tasks: true,
+        mentions: true,
+        comments: true,
+        goalsMilestones: true,
+        quotasBilling: true,
+        systemAlerts: true,
+        typeOverrides: null,
+        unsubscribeToken: "token_1",
+        keyHash: "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      const result = await updateUserNotificationPreferences("user_1", {
+        inAppEnabled: false,
+        digestFrequency: "weekly",
+      });
+
+      expect(prisma.notificationPreference.upsert).toHaveBeenCalledWith({
+        where: { userId: "user_1" },
+        update: {
+          inAppEnabled: false,
+          digestFrequency: "weekly",
+        },
+        create: expect.objectContaining({
+          userId: "user_1",
+          inAppEnabled: false,
+          digestFrequency: "weekly",
+        }),
+      });
+      expect(result.inAppEnabled).toBe(false);
+      expect(result.digestFrequency).toBe("weekly");
+      expect(prisma.$executeRaw).not.toHaveBeenCalled();
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
     });
   });
 });

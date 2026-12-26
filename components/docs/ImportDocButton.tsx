@@ -12,6 +12,8 @@ interface ImportDocButtonProps {
   onError?: (msg: string) => void;
   /** Optional gate called before opening file picker (e.g. warn if current doc has unsaved changes) */
   onBeforeImport?: () => Promise<boolean> | boolean;
+  /** Show supported file extensions hint under/beside the button */
+  showFormatsHint?: boolean;
 }
 
 const ACCEPTED =
@@ -39,6 +41,7 @@ export function ImportDocButton({
   variant = "button",
   onError,
   onBeforeImport,
+  showFormatsHint = false,
 }: ImportDocButtonProps) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -138,19 +141,27 @@ export function ImportDocButton({
         </button>
       ) : (
         /* Full pill button used on the docs list page */
-        <button
-          type="button"
-          onClick={() => void openPicker()}
-          disabled={loading}
-          className="flex items-center gap-2 bg-white border border-border text-ink rounded-xl px-4 py-2.5 text-sm font-semibold hover:bg-offwhite transition-colors disabled:opacity-50 cursor-pointer"
-        >
-          {loading ? (
-            <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-          ) : (
-            <Upload size={14} aria-hidden="true" />
+        <div className="flex flex-col items-start sm:items-end gap-1">
+          <button
+            type="button"
+            onClick={() => void openPicker()}
+            disabled={loading}
+            title="Supports .pdf, .docx, .xlsx, .csv, .txt, .md, .html, .json, and .rtf (max 15 MB)"
+            className="flex items-center gap-2 bg-white border border-border text-ink rounded-xl px-4 py-2.5 text-sm font-semibold hover:bg-offwhite transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            {loading ? (
+              <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+            ) : (
+              <Upload size={14} aria-hidden="true" />
+            )}
+            Import doc
+          </button>
+          {showFormatsHint && (
+            <span className="text-[11px] text-muted">
+              Supports .pdf, .docx, .xlsx, .csv, .md, .txt, .html, .json, .rtf
+            </span>
           )}
-          Import doc
-        </button>
+        </div>
       )}
 
       {/* Inline error popover (only shown in "button" variant; toolbar errors go to DocEditor via onError) */}

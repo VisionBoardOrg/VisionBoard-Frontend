@@ -5,7 +5,7 @@ import Image from "next/image";
 import { useDraggable } from "@dnd-kit/core";
 import type { BoardItemFull } from "@/types/board";
 import type { RemoteCursor } from "@/hooks/useWebSocket";
-import { CheckCircle2, Circle, Clock, AlertTriangle, GripVertical, Link2, Trash2 } from "lucide-react";
+import { CheckCircle2, Circle, Clock, AlertTriangle, GripVertical, Link2, Trash2, Copy } from "lucide-react";
 
 const STATUS_ICON: Record<string, React.ReactNode> = {
   completed: <CheckCircle2 size={12} className="text-success" aria-label="Completed" />,
@@ -28,8 +28,11 @@ interface BoardCardProps {
   item: BoardItemFull;
   zoom?: number;
   isSelected: boolean;
+  dimmed?: boolean;
+  goalMilestoneSummary?: { milestoneCount: number; doneTasks: number; totalTasks: number } | null;
   onSelect: (id: string) => void;
   onDelete?: (id: string) => void;
+  onDuplicate?: (id: string) => void;
   remoteViewers?: RemoteCursor[];
 }
 
@@ -37,8 +40,11 @@ function BoardCardInner({
   item,
   zoom = 1,
   isSelected,
+  dimmed = false,
+  goalMilestoneSummary = null,
   onSelect,
   onDelete,
+  onDuplicate,
   remoteViewers = [],
 }: BoardCardProps) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
@@ -91,7 +97,7 @@ function BoardCardInner({
       ? `translate3d(${transform.x / safeZoom}px, ${transform.y / safeZoom}px, 0)`
       : undefined,
     zIndex: activeMove ? 100 : isSelected ? 10 : remoteViewers.length > 0 ? 5 : 1,
-    opacity: isDragging ? 0.94 : 1,
+    opacity: isDragging ? 0.94 : dimmed ? 0.28 : 1,
     transition: isDragging
       ? "none"
       : "box-shadow 0.15s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.15s, transform 0.12s cubic-bezier(0.16, 1, 0.3, 1)",
@@ -199,7 +205,10 @@ function BoardCardInner({
       )}
 
       {/* Header strip + keyboard-accessible drag handle */}
-      <div className={`${colors.header} h-1.5 rounded-t-lg relative`}>
+      <div
+        className={`${item.color ? "" : colors.header} h-1.5 rounded-t-lg relative`}
+        style={item.color ? { backgroundColor: item.color } : undefined}
+      >
         <button
           type="button"
           {...listeners}
@@ -230,6 +239,22 @@ function BoardCardInner({
               <span className="flex items-center gap-1" title={status.replace("_", " ")}>
                 {STATUS_ICON[status]}
               </span>
+            )}
+            {onDuplicate && (
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDuplicate(item.id);
+                }}
+                className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 focus-visible:opacity-100 p-1 rounded hover:bg-blue-50 text-slate-400 hover:text-blue transition-all pointer-events-auto cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue"
+                title="Duplicate card"
+                aria-label={`Duplicate ${title}`}
+              >
+                <Copy size={11} aria-hidden="true" />
+              </button>
             )}
             {onDelete && (
               <button
@@ -275,10 +300,57 @@ function BoardCardInner({
           </div>
         )}
 
-        {/* Goal target date */}
-        {item.linkedGoal?.targetDate && (
-          <div className="mt-2 text-[10px] text-muted">
-            Target: {new Date(item.linkedGoal.targetDate).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+        {/* Goal summary metrics (health badge, milestone count, task progress, target date) */}
+        {item.entityType === "goal" && item.linkedGoal && (
+          <div className="mt-2 space-y-1.5">
+            <div className="flex items-center justify-between gap-1.5 text-[10px]">
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 font-semibold ${
+                  item.linkedGoal.healthScore >= 70
+                    ? "bg-emerald-50 text-emerald-700"
+                    : item.linkedGoal.healthScore >= 45
+                    ? "bg-amber-50 text-amber-700"
+                    : "bg-red-50 text-danger"
+                }`}
+              >
+                Health {item.linkedGoal.healthScore}%
+              </span>
+              {goalMilestoneSummary && (
+                <span className="text-muted">
+                  {goalMilestoneSummary.milestoneCount} milestone{goalMilestoneSummary.milestoneCount === 1 ? "" : "s"}
+                </span>
+              )}
+            </div>
+            {goalMilestoneSummary && goalMilestoneSummary.totalTasks > 0 && (
+              <div>
+                <div className="flex items-center justify-between mb-0.5 text-[10px]">
+                  <span className="text-muted">
+                    {goalMilestoneSummary.doneTasks}/{goalMilestoneSummary.totalTasks} tasks
+                  </span>
+                  <span className="font-semibold text-ink">
+                    {Math.round((goalMilestoneSummary.doneTasks / goalMilestoneSummary.totalTasks) * 100)}%
+                  </span>
+                </div>
+                <div className="h-1 bg-border rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-blue rounded-full transition-all"
+                    style={{
+                      width: `${(goalMilestoneSummary.doneTasks / goalMilestoneSummary.totalTasks) * 100}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+            {item.linkedGoal.targetDate && (
+              <div className="text-[10px] text-muted">
+                Target:{" "}
+                {new Date(item.linkedGoal.targetDate).toLocaleDateString("en-US", {
+                  month: "short",
+                  day: "numeric",
+                  year: "numeric",
+                })}
+              </div>
+            )}
           </div>
         )}
 
@@ -306,8 +378,17 @@ export const BoardCard = memo(BoardCardInner, (prev, next) => {
   if (prev.item !== next.item) return false;
   if (prev.zoom !== next.zoom) return false;
   if (prev.isSelected !== next.isSelected) return false;
+  if (prev.dimmed !== next.dimmed) return false;
+  if (
+    prev.goalMilestoneSummary?.milestoneCount !== next.goalMilestoneSummary?.milestoneCount ||
+    prev.goalMilestoneSummary?.doneTasks !== next.goalMilestoneSummary?.doneTasks ||
+    prev.goalMilestoneSummary?.totalTasks !== next.goalMilestoneSummary?.totalTasks
+  ) {
+    return false;
+  }
   if (prev.onSelect !== next.onSelect) return false;
   if (prev.onDelete !== next.onDelete) return false;
+  if (prev.onDuplicate !== next.onDuplicate) return false;
 
   const prevViewers = prev.remoteViewers;
   const nextViewers = next.remoteViewers;

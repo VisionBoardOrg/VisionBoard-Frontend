@@ -8,6 +8,8 @@ import { z } from "zod";
 
 const updateSchema = z.object({
   emailEnabled: z.boolean().optional(),
+  inAppEnabled: z.boolean().optional(),
+  digestFrequency: z.enum(["instant", "daily", "weekly"]).optional(),
   tasks: z.boolean().optional(),
   mentions: z.boolean().optional(),
   comments: z.boolean().optional(),

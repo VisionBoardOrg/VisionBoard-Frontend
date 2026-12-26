@@ -5,19 +5,21 @@ import { useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
 import {
   Search, Kanban, Target, FileText, ListTodo, LayoutDashboard, Building2,
-  UserCircle, Users, Map, Layers, Settings, Zap, LogOut, CornerDownLeft, X, Flag, AlertCircle, RefreshCw,
+  UserCircle, Users, Map, Layers, Settings, Zap, LogOut, CornerDownLeft, X, Flag, AlertCircle, RefreshCw, Plus, UserPlus,
 } from "lucide-react";
 import { useModalA11y } from "@/hooks/useModalA11y";
 
 interface CommandPaletteProps {
   workspaceId: string | null;
+  workspaces?: Array<{ id: string; name: string }>;
+  activeSubPage?: string;
   onClose: () => void;
   onOpenCopilot: () => void;
 }
 
 interface ResultItem {
   key: string;
-  section: "Results" | "Navigate" | "Actions";
+  section: "Results" | "Workspaces" | "Quick Create" | "Navigate" | "Actions";
   title: string;
   subtitle?: string;
   icon: typeof Search;
@@ -37,11 +39,20 @@ const LISTBOX_ID = "command-palette-listbox";
  * milestones, docs) plus navigation and quick actions. Mounted by AppShell
  * only while open, so each open starts from a fresh state.
  */
-export function CommandPalette({ workspaceId, onClose, onOpenCopilot }: CommandPaletteProps) {
+export function CommandPalette({
+  workspaceId,
+  workspaces: initialWorkspaces,
+  activeSubPage = "workspace",
+  onClose,
+  onOpenCopilot,
+}: CommandPaletteProps) {
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [items, setItems] = useState<SearchableDoc[]>([]);
+  const [workspaceList, setWorkspaceList] = useState<Array<{ id: string; name: string }>>(
+    initialWorkspaces ?? []
+  );
   const [isSearching, setIsSearching] = useState<boolean>(Boolean(workspaceId));
   const [searchError, setSearchError] = useState<string | null>(null);
   const [isMac, setIsMac] = useState(false);
@@ -60,6 +71,30 @@ export function CommandPalette({ workspaceId, onClose, onOpenCopilot }: CommandP
       setIsMac(/mac|iphone|ipad|ipod/i.test(platform));
     }
   }, []);
+
+  // Fetch user's workspaces when not already supplied by AppShell (e.g. on /dashboard or /account)
+  useEffect(() => {
+    if (initialWorkspaces && initialWorkspaces.length > 0) {
+      setWorkspaceList(initialWorkspaces);
+      return;
+    }
+    let cancelled = false;
+    fetch("/api/workspaces")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        const list = Array.isArray(data.workspaces) ? data.workspaces : Array.isArray(data) ? data : [];
+        setWorkspaceList(
+          list
+            .filter((w: { id?: string; name?: string }) => w.id && w.name)
+            .map((w: { id: string; name: string }) => ({ id: w.id, name: w.name }))
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [initialWorkspaces]);
 
   // Fetch searchable workspace content (tasks, goals + nested milestones, docs)
   const loadSearchableContent = useCallback(async () => {
@@ -185,6 +220,74 @@ export function CommandPalette({ workspaceId, onClose, onOpenCopilot }: CommandP
           })
       : [];
 
+    const workspaceMatches: ResultItem[] = workspaceList
+      .filter((ws) => ws.id !== workspaceId)
+      .filter((ws) => !q || ws.name.toLowerCase().includes(q) || "switch workspace".includes(q))
+      .slice(0, 6)
+      .map((ws) => ({
+        key: `ws-${ws.id}`,
+        section: "Workspaces" as const,
+        title: workspaceId ? `Switch to ${ws.name}` : ws.name,
+        subtitle: "Workspace",
+        icon: Building2,
+        run: () => navTo(`/workspace/${ws.id}/${workspaceId ? activeSubPage : "workspace"}`),
+      }));
+
+    const createItems: ResultItem[] = [
+      ...(workspaceId
+        ? [
+            {
+              key: "create-task",
+              section: "Quick Create" as const,
+              title: "New Task",
+              subtitle: "Create a task in My Tasks",
+              icon: Plus,
+              run: () => navTo(`/workspace/${workspaceId}/tasks`),
+            },
+            {
+              key: "create-goal",
+              section: "Quick Create" as const,
+              title: "New Goal",
+              subtitle: "Create a strategic goal",
+              icon: Target,
+              run: () => navTo(`/workspace/${workspaceId}/goals?new=1`),
+            },
+            {
+              key: "create-milestone",
+              section: "Quick Create" as const,
+              title: "New Milestone",
+              subtitle: "Add a milestone on Roadmap",
+              icon: Flag,
+              run: () => navTo(`/workspace/${workspaceId}/roadmap?new=1`),
+            },
+            {
+              key: "create-doc",
+              section: "Quick Create" as const,
+              title: "New Document",
+              subtitle: "Draft a connected PRD or spec",
+              icon: FileText,
+              run: () => navTo(`/workspace/${workspaceId}/docs/new`),
+            },
+            {
+              key: "invite-member",
+              section: "Quick Create" as const,
+              title: "Invite Teammate",
+              subtitle: "Send workspace invite",
+              icon: UserPlus,
+              run: () => navTo(`/workspace/${workspaceId}/settings#team-members`),
+            },
+          ]
+        : []),
+      {
+        key: "create-workspace",
+        section: "Quick Create" as const,
+        title: "Create New Workspace",
+        subtitle: "Start a new workspace",
+        icon: Plus,
+        run: () => navTo("/workspaces?new=1"),
+      },
+    ].filter((c) => !q || c.title.toLowerCase().includes(q) || (c.subtitle ?? "").toLowerCase().includes(q));
+
     const navItems: ResultItem[] = [
       ...(workspaceId
         ? [
@@ -201,7 +304,7 @@ export function CommandPalette({ workspaceId, onClose, onOpenCopilot }: CommandP
           ]
         : [
             { title: "Dashboard", icon: LayoutDashboard, href: "/dashboard" },
-            { title: "Workspaces", icon: Building2, href: "/workspaces" },
+            { title: "My Workspaces", icon: Building2, href: "/workspaces" },
           ]),
       { title: "Account", icon: UserCircle, href: "/account" },
     ]
@@ -242,8 +345,8 @@ export function CommandPalette({ workspaceId, onClose, onOpenCopilot }: CommandP
       },
     ].filter((a) => !q || a.title.toLowerCase().includes(q));
 
-    return [...contentMatches, ...navItems, ...actionItems];
-  }, [query, items, workspaceId, isMac, navTo, onClose, onOpenCopilot]);
+    return [...contentMatches, ...workspaceMatches, ...createItems, ...navItems, ...actionItems];
+  }, [query, items, workspaceList, workspaceId, activeSubPage, isMac, navTo, onClose, onOpenCopilot]);
 
   // Clamp the active index as the result list shrinks (derived, not stored)
   const safeActiveIndex = results.length === 0 ? 0 : Math.min(activeIndex, results.length - 1);
@@ -319,14 +422,29 @@ export function CommandPalette({ workspaceId, onClose, onOpenCopilot }: CommandP
             }}
             placeholder={
               workspaceId
-                ? "Search tasks, goals, milestones, docs, or commands…"
-                : "Search commands…"
+                ? "Search tasks, goals, workspaces, or commands…"
+                : "Search workspaces or commands…"
             }
             className="flex-1 h-14 bg-transparent text-sm font-medium text-ink placeholder:text-muted focus:outline-none"
             aria-label="Search commands and workspace items"
             autoComplete="off"
             spellCheck={false}
           />
+          {query && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery("");
+                setActiveIndex(0);
+                inputRef.current?.focus();
+              }}
+              aria-label="Clear search query"
+              title="Clear query"
+              className="px-2 py-1 rounded-md text-xs font-medium text-muted hover:text-ink hover:bg-offwhite transition-colors cursor-pointer shrink-0"
+            >
+              Clear
+            </button>
+          )}
           {isSearching && (
             <span className="text-xs text-muted shrink-0" aria-live="polite">
               Loading…
@@ -338,18 +456,33 @@ export function CommandPalette({ workspaceId, onClose, onOpenCopilot }: CommandP
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close search"
+            aria-label="Close command palette"
+            title="Close (Esc)"
             className="min-w-9 min-h-9 flex items-center justify-center rounded-lg text-muted hover:text-ink hover:bg-offwhite transition-colors cursor-pointer shrink-0 -mr-1.5"
           >
             <X size={17} aria-hidden="true" />
           </button>
         </div>
 
+        {/* Empty state kept outside role="listbox" so screen readers & a11y trees always expose it */}
+        {!isSearching && results.length === 0 && (
+          <div role="status" aria-live="polite" className="px-4 py-8 text-center">
+            <p className="text-sm font-medium text-ink">
+              {query ? `No matches for “${query}”` : "Start typing to search"}
+            </p>
+            <p className="text-xs text-slate mt-1">
+              {workspaceId
+                ? "Search across tasks, goals, milestones, documents, workspaces, or quick actions."
+                : "Search your workspaces or run quick navigation commands."}
+            </p>
+          </div>
+        )}
+
         {/* Results */}
         <div
           id={LISTBOX_ID}
           ref={listRef}
-          className="max-h-[50vh] overflow-y-auto py-2"
+          className={`max-h-[50vh] overflow-y-auto ${results.length > 0 || searchError || isSearching ? "py-2" : "py-0"}`}
           role="listbox"
           aria-label="Search results and commands"
         >
@@ -377,19 +510,6 @@ export function CommandPalette({ workspaceId, onClose, onOpenCopilot }: CommandP
             <div className="px-4 py-3 text-xs text-slate flex items-center gap-2" role="status">
               <div className="w-3.5 h-3.5 border-2 border-blue border-t-transparent rounded-full animate-spin" />
               <span>Searching workspace items…</span>
-            </div>
-          )}
-
-          {!isSearching && results.length === 0 && (
-            <div className="px-4 py-8 text-center">
-              <p className="text-sm font-medium text-ink">
-                {query ? `No matches for “${query}”` : "Start typing to search"}
-              </p>
-              <p className="text-xs text-slate mt-1">
-                {workspaceId
-                  ? "Search across tasks, goals, milestones, and documents, or jump anywhere in the workspace."
-                  : "Open a workspace to search its tasks, goals, milestones, and documents."}
-              </p>
             </div>
           )}
 

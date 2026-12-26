@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState, useRef, useEffect, useCallback } from "react";
-import { Bell, CheckCheck, Trash2, AtSign, ListTodo, ShieldAlert, Sparkles, AlertCircle, RefreshCw } from "lucide-react";
+import Link from "next/link";
+import { Bell, CheckCheck, Trash2, AtSign, ListTodo, ShieldAlert, Sparkles, AlertCircle, RefreshCw, Settings } from "lucide-react";
 import { useNotifications, type NotificationCategory } from "@/hooks/useNotifications";
 import { useConfirm } from "@/context/ConfirmContext";
 import { NotificationItem } from "./NotificationItem";
@@ -21,6 +22,7 @@ const TABS: { id: NotificationCategory; label: string; icon: React.ElementType }
 
 export function NotificationBell({ workspaceId }: NotificationBellProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -129,6 +131,9 @@ export function NotificationBell({ workspaceId }: NotificationBellProps) {
 
   const bellLabel =
     unreadCount > 0 ? `Notifications (${unreadCount} unread)` : "Notifications";
+  const displayedNotifications = unreadOnly
+    ? notifications.filter((n) => !n.read)
+    : notifications;
 
   return (
     <div className="relative" ref={dropdownRef}>
@@ -170,8 +175,8 @@ export function NotificationBell({ workspaceId }: NotificationBellProps) {
           className="anchored-popover-end fixed inset-auto top-16 right-4 m-0 w-96 max-w-[calc(100vw-2rem)] p-0 bg-white border border-border rounded-2xl shadow-2xl z-50 overflow-hidden flex flex-col max-h-[80vh] animate-in fade-in zoom-in-95 duration-150"
         >
           {/* Header */}
-          <div className="flex items-center justify-between px-4 py-3 border-b border-border/80 bg-white sticky top-0 z-10">
-            <div className="flex items-center gap-2">
+          <div className="flex items-center justify-between px-4 py-3 border-b border-border/80 bg-white sticky top-0 z-10 gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <h2 className="text-sm font-bold text-ink">Notifications</h2>
               {unreadCount > 0 && (
                 <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-faint text-blue border border-blue-light">
@@ -180,17 +185,41 @@ export function NotificationBell({ workspaceId }: NotificationBellProps) {
               )}
             </div>
 
-            {unreadCount > 0 && (
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                onClick={() => void markAllAsRead()}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-blue hover:text-blue-mid transition-colors cursor-pointer px-2 py-1 rounded-lg hover:bg-blue-faint"
-                title="Mark all as read"
+                aria-pressed={unreadOnly}
+                onClick={() => setUnreadOnly((v) => !v)}
+                className={`text-[11px] font-semibold px-2 py-1 rounded-lg border transition-colors cursor-pointer ${
+                  unreadOnly
+                    ? "bg-blue-faint text-blue border-blue-light"
+                    : "bg-offwhite/70 text-slate border-transparent hover:text-ink"
+                }`}
               >
-                <CheckCheck size={14} aria-hidden="true" />
-                <span>Mark all read</span>
+                Unread only
               </button>
-            )}
+
+              <button
+                type="button"
+                disabled={unreadCount === 0}
+                onClick={() => void markAllAsRead()}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue hover:text-blue-mid transition-colors cursor-pointer px-2 py-1 rounded-lg hover:bg-blue-faint disabled:text-muted disabled:hover:bg-transparent disabled:cursor-default"
+                title={unreadCount > 0 ? "Mark all as read" : "All notifications read"}
+              >
+                <CheckCheck size={13} aria-hidden="true" />
+                <span>{unreadCount > 0 ? "Mark all read" : "All read"}</span>
+              </button>
+
+              <Link
+                href="/account#notifications"
+                onClick={closePopover}
+                aria-label="Notification preferences"
+                title="Notification preferences"
+                className="p-1.5 rounded-lg text-slate hover:text-ink hover:bg-offwhite transition-colors"
+              >
+                <Settings size={14} aria-hidden="true" />
+              </Link>
+            </div>
           </div>
 
           {/* Category Tabs */}
@@ -259,8 +288,8 @@ export function NotificationBell({ workspaceId }: NotificationBellProps) {
                   Retry
                 </button>
               </div>
-            ) : notifications.length > 0 ? (
-              notifications.map((notif) => (
+            ) : displayedNotifications.length > 0 ? (
+              displayedNotifications.map((notif) => (
                 <NotificationItem
                   key={notif.id}
                   notification={notif}
@@ -274,9 +303,13 @@ export function NotificationBell({ workspaceId }: NotificationBellProps) {
                 <div className="w-10 h-10 rounded-2xl bg-blue-faint text-blue flex items-center justify-center mx-auto mb-2 border border-blue-light/60">
                   <Bell size={20} aria-hidden="true" />
                 </div>
-                <p className="text-sm font-semibold text-ink">All caught up!</p>
+                <p className="text-sm font-semibold text-ink">
+                  {unreadOnly ? "No unread notifications" : "All caught up!"}
+                </p>
                 <p className="text-xs text-slate mt-1">
-                  {category === "all"
+                  {unreadOnly
+                    ? "Toggle off \"Unread only\" to view earlier notifications."
+                    : category === "all"
                     ? "No notifications right now."
                     : `No ${category} notifications to show.`}
                 </p>
@@ -296,9 +329,15 @@ export function NotificationBell({ workspaceId }: NotificationBellProps) {
                 <span>Clear read</span>
               </button>
             ) : (
-              <span />
+              <span className="text-[11px] text-slate px-2">Synced automatically</span>
             )}
-            <span className="text-[11px] text-slate px-2">Synced automatically</span>
+            <Link
+              href="/account#notifications"
+              onClick={closePopover}
+              className="text-[11px] font-semibold text-blue hover:underline px-2 py-1"
+            >
+              Preferences →
+            </Link>
           </div>
         </div>
       )}

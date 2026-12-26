@@ -4,15 +4,19 @@ import { prisma } from "@/lib/prisma";
 import { Suspense } from "react";
 import { InviteMemberModal } from "@/components/settings/InviteMemberModal";
 import { PendingInvitesList } from "@/components/settings/PendingInvitesList";
+import { TeamMemberRow } from "@/components/workspace/TeamMemberRow";
 import {
   WorkspaceRenameInline,
+  WorkspaceDescriptionInline,
   WorkspaceIdCopy,
   WorkspaceExportButton,
 } from "@/components/settings/WorkspaceRenameInline";
 import { InviteLinkSection } from "@/components/settings/InviteLinkSection";
 import { BillingSection } from "@/components/settings/BillingSection";
 import { WorkspaceDangerZone } from "@/components/settings/WorkspaceDangerZone";
+import { WorkspaceGovernanceSection } from "@/components/settings/WorkspaceGovernanceSection";
 import { PLAN_LIMITS } from "@/lib/plan-limits";
+import { getWorkspaceName } from "@/lib/workspace-data";
 import { formatRoleLabel } from "@/lib/roles";
 import {
   Users, Plug, Shield, ChevronRight,
@@ -20,6 +24,12 @@ import {
 } from "lucide-react";
 
 interface SettingsPageProps { params: Promise<{ id: string }> }
+
+export async function generateMetadata({ params }: SettingsPageProps) {
+  const { id } = await params;
+  const workspace = await getWorkspaceName(id);
+  return { title: `Settings — ${workspace?.name ?? "Workspace"}` };
+}
 
 const INTEGRATIONS = [
   { name: "Slack", icon: MessageSquare, description: "Get notified when milestones update" },
@@ -34,38 +44,79 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
   if (!session) redirect("/auth/login");
   const { id } = await params;
 
-  const [member, currentUser, membershipCount] = await Promise.all([
-    prisma.workspaceMember.findUnique({
-      where: { workspaceId_userId: { workspaceId: id, userId: session.user.id } },
-      include: {
-        workspace: {
-          include: {
-            owner: {
-              select: {
-                id: true,
-                name: true,
-                email: true,
-                plan: true,
-                aiCreditsUsed: true,
-                stripeCustomerId: true,
-                stripeCurrentPeriodEnd: true,
-                stripeCancelAtPeriodEnd: true,
+  const [member, currentUser, membershipCount, descRows, workspaceGoals, recentLogs] =
+    await Promise.all([
+      prisma.workspaceMember.findUnique({
+        where: { workspaceId_userId: { workspaceId: id, userId: session.user.id } },
+        include: {
+          workspace: {
+            include: {
+              owner: {
+                select: {
+                  id: true,
+                  name: true,
+                  email: true,
+                  plan: true,
+                  aiCreditsUsed: true,
+                  stripeCustomerId: true,
+                  stripeCurrentPeriodEnd: true,
+                  stripeCancelAtPeriodEnd: true,
+                },
               },
+              members: {
+                include: { user: { select: { id: true, name: true, email: true, image: true } } },
+              },
+              invites: { where: { status: "pending" }, orderBy: { createdAt: "desc" } },
             },
-            members: { include: { user: { select: { id: true, name: true, email: true, image: true } } } },
-            invites: { where: { status: "pending" }, orderBy: { createdAt: "desc" } },
           },
         },
-      },
-    }),
-    prisma.user.findUnique({
-      where: { id: session.user.id },
-      select: { id: true, aiCreditsUsed: true },
-    }),
-    prisma.workspaceMember.count({
-      where: { userId: session.user.id },
-    }),
-  ]);
+      }),
+      prisma.user.findUnique({
+        where: { id: session.user.id },
+        select: { id: true, aiCreditsUsed: true },
+      }),
+      prisma.workspaceMember.count({
+        where: { userId: session.user.id },
+      }),
+      prisma.$queryRaw<Array<{ description: string | null }>>`
+        SELECT "description" FROM "Workspace" WHERE "id" = ${id} LIMIT 1
+      `.catch(() => []),
+      prisma.goal.findMany({
+        where: { workspaceId: id },
+        select: {
+          title: true,
+          objective: true,
+          status: true,
+          keyResults: true,
+          milestones: {
+            orderBy: { order: "asc" },
+            select: {
+              title: true,
+              description: true,
+              status: true,
+              order: true,
+              tasks: {
+                orderBy: { order: "asc" },
+                select: {
+                  title: true,
+                  status: true,
+                  priority: true,
+                  storyPoints: true,
+                  order: true,
+                },
+              },
+            },
+          },
+        },
+        take: 20,
+      }),
+      prisma.activityLog.findMany({
+        where: { workspaceId: id },
+        include: { user: { select: { name: true, email: true } } },
+        orderBy: { createdAt: "desc" },
+        take: 15,
+      }),
+    ]);
   if (!member || !currentUser) redirect("/dashboard");
 
   // Auto-correct: workspace owner must always have admin role.
@@ -116,14 +167,19 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
           currentName={workspace.name}
           canRename={canRename}
         />
+        <WorkspaceDescriptionInline
+          workspaceId={id}
+          currentDescription={descRows[0]?.description ?? null}
+          canEdit={canRename}
+        />
         <WorkspaceIdCopy workspaceId={id} />
       </section>
 
       {/* ── Team Members ── */}
-      <section className="bg-white rounded-2xl border border-border p-6">
+      <section id="team-members" className="bg-white rounded-2xl border border-border p-6">
         <div className="flex items-center gap-2 mb-5">
           <Users size={18} className="text-blue" aria-hidden="true" />
-          <h2 className="font-semibold text-ink">Team Members</h2>
+          <h2 className="font-semibold text-ink">Team Members &amp; Roles</h2>
           <span className="ml-auto text-xs text-muted">
             {workspace.members.length + pendingInvites.length}
             {" / "}
@@ -131,26 +187,18 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
           </span>
         </div>
 
-        <div className="space-y-2">
-          {workspace.members.map((m) => {
-            const isSelf = m.userId === session.user.id;
-            return (
-              <div key={m.userId} className="flex items-center gap-3 p-3 rounded-xl bg-offwhite">
-                <div className="w-8 h-8 rounded-full bg-blue-light flex items-center justify-center text-blue font-bold text-sm uppercase shrink-0">
-                  {m.user.name?.[0] ?? "?"}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-medium text-ink truncate">
-                    {m.user.name}{isSelf && <span className="text-muted font-normal ml-1">(you)</span>}
-                  </div>
-                  <div className="text-xs text-muted truncate">{m.user.email}</div>
-                </div>
-                <span className="text-xs px-2 py-0.5 rounded-full bg-blue-faint text-blue font-medium shrink-0">
-                  {formatRoleLabel(m.role)}
-                </span>
-              </div>
-            );
-          })}
+        <div className="space-y-2.5">
+          {workspace.members.map((m) => (
+            <TeamMemberRow
+              key={m.userId}
+              workspaceId={id}
+              member={m}
+              currentUserId={session.user.id}
+              workspaceOwnerId={workspace.ownerId}
+              viewerIsAdmin={member.role === "admin"}
+              viewerIsOwner={isOwner}
+            />
+          ))}
         </div>
 
         <PendingInvitesList
@@ -205,6 +253,7 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
           stripeCurrentPeriodEnd={workspace.owner.stripeCurrentPeriodEnd?.toISOString() ?? null}
           stripeCancelAtPeriodEnd={workspace.owner.stripeCancelAtPeriodEnd}
           aiCreditsUsed={currentUser.aiCreditsUsed}
+          storageUsedBytes={Number(workspace.storageUsedBytes ?? 0)}
         />
       </Suspense>
 
@@ -262,6 +311,42 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
         </div>
         <WorkspaceExportButton workspaceId={id} workspaceName={workspace.name} />
       </section>
+
+      {/* ── Governance (Duplicate & Ownership Transfer) + Activity Log ── */}
+      <WorkspaceGovernanceSection
+        workspaceId={id}
+        workspaceName={workspace.name}
+        isOwner={isOwner}
+        canDuplicate={canRename}
+        transferCandidates={workspace.members
+          .filter((m) => m.userId !== session.user.id)
+          .map((m) => ({
+            userId: m.userId,
+            name: m.user.name ?? m.user.email,
+            email: m.user.email,
+            role: m.role,
+          }))}
+        workspaceGoalsForDuplicate={workspaceGoals.map((g) => ({
+          title: g.title,
+          objective: g.objective,
+          status: g.status,
+          keyResults: Array.isArray(g.keyResults) ? (g.keyResults as never[]) : [],
+          milestones: g.milestones.map((ms) => ({
+            title: ms.title,
+            description: ms.description ?? "",
+            status: ms.status,
+            order: ms.order,
+            tasks: ms.tasks,
+          })),
+        }))}
+        recentActivity={recentLogs.map((log) => ({
+          id: log.id,
+          action: log.action,
+          entityType: log.entityType,
+          createdAt: log.createdAt.toISOString(),
+          userName: log.user?.name ?? log.user?.email ?? "Teammate",
+        }))}
+      />
 
       {/* ── Danger Zone ── */}
       <WorkspaceDangerZone

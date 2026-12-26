@@ -39,12 +39,16 @@ export interface MilestoneWithTasks {
 export interface TaskAssigneeSimple {
   userId: string;
   role: string;
+  assignedById?: string | null;
   user?: UserSimple | null;
+  assignedBy?: UserSimple | null;
 }
 
 export interface TaskSimple {
   id: string;
   title: string;
+  description?: string | null;
+  blockedReason?: string | null;
   status: string;
   priority: string;
   storyPoints: number | null;

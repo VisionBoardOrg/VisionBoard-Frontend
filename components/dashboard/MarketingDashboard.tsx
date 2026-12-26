@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import type { DashboardWorkspace } from "@/types/dashboard";
+import { formatAppDate } from "@/lib/format-date";
 
 interface MarketingDashboardProps { workspace: DashboardWorkspace; userId: string; userName: string }
 
@@ -59,7 +60,7 @@ export function MarketingDashboard({ workspace }: MarketingDashboardProps) {
                     <div className="flex-1 min-w-0">
                       <div className="font-medium text-ink text-sm truncate">{m.title}</div>
                       <div className="text-xs text-muted mt-0.5">
-                        {m.targetDate ? new Date(m.targetDate).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "No date"}
+                        {m.targetDate ? `Due ${formatAppDate(m.targetDate)}` : "No date"}
                       </div>
                     </div>
                     <StatusChip status={m.status} />

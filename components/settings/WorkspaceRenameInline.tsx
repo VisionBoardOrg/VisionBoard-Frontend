@@ -150,6 +150,126 @@ export function WorkspaceRenameInline({
   );
 }
 
+/** Inline workspace description editor for /workspace/[id]/settings. */
+export function WorkspaceDescriptionInline({
+  workspaceId,
+  currentDescription,
+  canEdit,
+}: {
+  workspaceId: string;
+  currentDescription: string | null;
+  canEdit: boolean;
+}) {
+  const router = useRouter();
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(currentDescription ?? "");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    setValue(currentDescription ?? "");
+  }, [currentDescription]);
+
+  async function handleSave() {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/workspaces/${workspaceId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ description: value.trim() || null }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || "Failed to save description.");
+        return;
+      }
+      setEditing(false);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2200);
+      router.refresh();
+    } catch {
+      setError("Network error saving description.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  if (!editing) {
+    return (
+      <div className="mt-4 pt-4 border-t border-border flex flex-col sm:flex-row sm:items-center gap-3">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 mb-1">
+            <p className="text-xs font-semibold text-ink">Workspace description</p>
+            {saved && (
+              <span role="status" className="text-xs text-success inline-flex items-center gap-1">
+                <Check size={12} aria-hidden="true" /> Saved
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-slate">
+            {value.trim() ? value : "No description added yet."}
+          </p>
+        </div>
+        {canEdit && (
+          <button
+            type="button"
+            onClick={() => {
+              setEditing(true);
+              setError("");
+            }}
+            className="flex items-center gap-1.5 text-xs text-blue hover:text-blue-mid font-medium transition-colors cursor-pointer px-3 py-2 rounded-xl hover:bg-blue-faint self-start sm:self-auto"
+          >
+            <Pencil size={13} aria-hidden="true" /> {value.trim() ? "Edit" : "Add description"}
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-4 pt-4 border-t border-border space-y-2">
+      <label htmlFor="workspace-desc-input" className="block text-xs font-semibold text-ink">
+        Workspace description
+      </label>
+      <textarea
+        id="workspace-desc-input"
+        rows={2}
+        maxLength={300}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        placeholder="Summarize this workspace's product, team, or strategic scope…"
+        className="w-full border border-blue rounded-xl px-3.5 py-2 text-xs text-ink resize-none focus:outline-none focus:ring-2 focus:ring-blue/30"
+      />
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={loading}
+          onClick={() => void handleSave()}
+          className="inline-flex items-center gap-1.5 bg-blue text-white rounded-xl px-3.5 py-2 text-xs font-semibold hover:bg-blue-mid disabled:opacity-50 cursor-pointer"
+        >
+          {loading ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Check size={13} aria-hidden="true" />}
+          Save description
+        </button>
+        <button
+          type="button"
+          disabled={loading}
+          onClick={() => {
+            setValue(currentDescription ?? "");
+            setEditing(false);
+            setError("");
+          }}
+          className="px-3 py-2 text-xs font-medium text-slate hover:bg-offwhite rounded-xl cursor-pointer"
+        >
+          Cancel
+        </button>
+      </div>
+      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+    </div>
+  );
+}
+
 /** Copyable developer workspace ID chip for workspace settings. */
 export function WorkspaceIdCopy({ workspaceId }: { workspaceId: string }) {
   const { copied, copyError, statusMessage, copy } = useClipboard();
@@ -227,7 +347,7 @@ export function WorkspaceExportButton({
         <div className="min-w-0">
           <p className="text-sm font-semibold text-ink">Export {workspaceName}</p>
           <p className="text-xs text-muted mt-0.5">
-            A portable JSON file with all goals, milestones, tasks, documents, and sprints for this workspace.
+            A portable JSON file with all goals, milestones, tasks, connected documents, and board cards for this workspace.
           </p>
         </div>
         <button

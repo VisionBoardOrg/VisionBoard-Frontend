@@ -1,14 +1,19 @@
 import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import Link from "next/link";
-import { LayoutGrid } from "lucide-react";
 import { TasksFilteredList, type MilestoneOption } from "@/components/tasks/TasksFilteredList";
 import { getSlimWorkspaceMembership, getWorkspaceName } from "@/lib/workspace-data";
+import { assigneesInclude } from "@/lib/task-assignments";
 
 interface TasksPageProps {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ taskId?: string }>;
+  searchParams: Promise<{
+    taskId?: string;
+    milestoneId?: string;
+    goalId?: string;
+    filter?: string;
+    scope?: string;
+  }>;
 }
 
 const PRIORITY_WEIGHT: Record<string, number> = {
@@ -23,21 +28,21 @@ const TASK_LIMIT = 200;
 export async function generateMetadata({ params }: TasksPageProps) {
   const { id } = await params;
   const workspace = await getWorkspaceName(id);
-  return { title: `Tasks — ${workspace?.name ?? "VisionBoard"}` };
+  return { title: `My Tasks — ${workspace?.name ?? "VisionBoard"}` };
 }
 
 export default async function TasksPage({ params, searchParams }: TasksPageProps) {
   const session = await auth();
   if (!session) redirect("/auth/login");
 
-  const [{ id }, { taskId }] = await Promise.all([params, searchParams]);
+  const [{ id }, query] = await Promise.all([params, searchParams]);
 
-  const [member, rawTasks, rawMilestones] = await Promise.all([
+  const [member, rawTasks, rawMilestones, rawMembers] = await Promise.all([
     getSlimWorkspaceMembership(id, session.user.id),
     prisma.task.findMany({
       where: { workspaceId: id },
       include: {
-        assignees: { select: { userId: true, role: true } },
+        ...assigneesInclude,
         milestone: {
           select: {
             id: true,
@@ -60,12 +65,17 @@ export default async function TasksPage({ params, searchParams }: TasksPageProps
       orderBy: { order: "asc" },
       take: 100,
     }),
+    prisma.workspaceMember.findMany({
+      where: { workspaceId: id },
+      include: {
+        user: { select: { id: true, name: true, email: true, image: true } },
+      },
+      orderBy: { joinedAt: "asc" },
+    }),
   ]);
 
   if (!member) redirect("/dashboard");
 
-  // Sort explicitly by priority weight (urgent > high > medium > low) then earliest dueDate,
-  // avoiding alphabetical Prisma enum sorting.
   const tasks = rawTasks.toSorted((a, b) => {
     const wDiff = (PRIORITY_WEIGHT[b.priority] ?? 2) - (PRIORITY_WEIGHT[a.priority] ?? 2);
     if (wDiff !== 0) return wDiff;
@@ -81,47 +91,29 @@ export default async function TasksPage({ params, searchParams }: TasksPageProps
     goalTitle: m.goal.title,
   }));
 
-  const myTasks = tasks.filter((t) =>
-    t.assignees.some((a) => a.userId === session.user.id)
-  );
-  const activeCount = myTasks.filter((t) => t.status !== "done").length;
-  const doneCount = myTasks.filter((t) => t.status === "done").length;
+  const members = rawMembers.map((m) => ({
+    id: m.user.id,
+    name: m.user.name,
+    email: m.user.email,
+    image: m.user.image,
+  }));
+
+  const canDelete = member.role === "admin" || member.role === "pm";
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-ink">Tasks</h1>
-          <p className="text-slate text-sm mt-1">
-            Track your assigned tasks or switch to all workspace tasks
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5 text-sm">
-          <span className="bg-blue-faint text-blue font-semibold px-3 py-1 rounded-full text-xs">
-            {activeCount} active
-          </span>
-          <span className="bg-green-50 text-success font-semibold px-3 py-1 rounded-full text-xs">
-            {doneCount} done
-          </span>
-          <Link
-            href={`/workspace/${id}/board`}
-            className="inline-flex items-center gap-1.5 border border-border bg-white text-ink rounded-xl px-3 py-1.5 text-xs font-semibold hover:bg-offwhite transition-colors"
-          >
-            <LayoutGrid size={13} aria-hidden="true" />
-            Open Board
-          </Link>
-        </div>
-      </div>
-
-      <TasksFilteredList
-        tasks={tasks}
-        workspaceId={id}
-        currentUserId={session.user.id}
-        milestones={milestones}
-        highlightedTaskId={taskId ?? null}
-        truncated={rawTasks.length >= TASK_LIMIT}
-      />
-    </div>
+    <TasksFilteredList
+      tasks={tasks}
+      workspaceId={id}
+      currentUserId={session.user.id}
+      milestones={milestones}
+      members={members}
+      canDelete={canDelete}
+      highlightedTaskId={query.taskId ?? null}
+      initialMilestoneId={query.milestoneId ?? null}
+      initialGoalId={query.goalId ?? null}
+      initialOverdueOnly={query.filter === "overdue"}
+      initialScope={query.scope === "all" ? "all" : undefined}
+      truncated={rawTasks.length >= TASK_LIMIT}
+    />
   );
 }

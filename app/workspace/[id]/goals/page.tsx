@@ -6,43 +6,53 @@ import { getSlimWorkspaceMembership, getWorkspaceName } from "@/lib/workspace-da
 
 interface GoalsPageProps {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ new?: string; health?: string; q?: string }>;
 }
 
-export async function generateMetadata({ params }: GoalsPageProps) {
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const workspace = await getWorkspaceName(id);
   return { title: `Goals — ${workspace?.name ?? "VisionBoard"}` };
 }
 
-export default async function GoalsPage({ params }: GoalsPageProps) {
+export default async function GoalsPage({ params, searchParams }: GoalsPageProps) {
   const session = await auth();
   if (!session) redirect("/auth/login");
-  const { id } = await params;
+  const [{ id }, queryParams] = await Promise.all([params, searchParams]);
 
-  // getSlimWorkspaceMembership is deduplicated with WorkspaceLayout via React.cache(),
-  // and runs in parallel with the goals fetch to eliminate the sequential waterfall.
   const [member, goals] = await Promise.all([
     getSlimWorkspaceMembership(id, session.user.id),
     prisma.goal.findMany({
       where: { workspaceId: id },
       include: {
+        owner: { select: { id: true, name: true, email: true, image: true } },
         milestones: {
-          // Only fetch the minimal fields needed for progress/health rendering
-          include: { tasks: { select: { id: true, status: true, storyPoints: true } } },
+          include: {
+            tasks: { select: { id: true, status: true, storyPoints: true, dueDate: true } },
+          },
           orderBy: { order: "asc" },
         },
         _count: { select: { documents: true, comments: true } },
       },
       orderBy: { createdAt: "desc" },
-      take: 100, // safety cap — add pagination UI if workspaces exceed this
+      take: 100,
     }),
   ]);
 
   if (!member) redirect("/dashboard");
 
   const canCreate = member.role === "admin" || member.role === "pm";
+  const canDelete = member.role === "admin";
 
   return (
-    <GoalsList workspaceId={id} goals={goals} canCreate={canCreate} />
+    <GoalsList
+      workspaceId={id}
+      goals={goals}
+      canCreate={canCreate}
+      canDelete={canDelete}
+      initialOpenNew={queryParams.new === "1" && canCreate}
+      initialHealthFilter={queryParams.health}
+      initialSearch={queryParams.q ?? ""}
+    />
   );
 }

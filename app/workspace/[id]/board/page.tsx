@@ -85,7 +85,14 @@ export default async function BoardPage({ params }: BoardPageProps) {
             status: true,
             priority: true,
             storyPoints: true,
-            assignees: { select: { userId: true, role: true } },
+            assignees: {
+              select: {
+                userId: true,
+                role: true,
+                assignedById: true,
+                assignedBy: { select: { id: true, name: true, image: true } },
+              },
+            },
             dueDate: true,
           },
         },

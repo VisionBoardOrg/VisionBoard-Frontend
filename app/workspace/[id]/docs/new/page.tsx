@@ -2,11 +2,17 @@ import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { DocEditor } from "@/components/docs/DocEditorDynamic";
-import { getSlimWorkspaceMembership } from "@/lib/workspace-data";
+import { getSlimWorkspaceMembership, getWorkspaceName } from "@/lib/workspace-data";
 
 interface NewDocPageProps {
   params: Promise<{ id: string }>;
   searchParams: Promise<{ linkedGoalId?: string; linkedMilestoneId?: string; linkedTaskId?: string }>;
+}
+
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const workspace = await getWorkspaceName(id);
+  return { title: `New Document — ${workspace?.name ?? "Docs"}` };
 }
 
 export default async function NewDocPage({ params, searchParams }: NewDocPageProps) {
@@ -36,6 +42,8 @@ export default async function NewDocPage({ params, searchParams }: NewDocPagePro
   return (
     <DocEditor
       workspaceId={id}
+      currentUserId={session.user.id}
+      isAdmin={member.role === "admin"}
       initialData={{
         title: "",
         content: "",

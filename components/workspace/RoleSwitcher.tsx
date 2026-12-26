@@ -66,9 +66,19 @@ const ROLES: RoleOption[] = [
   },
 ];
 
+const VIEW_LENS_DESCRIPTIONS: Record<DashboardView, string> = {
+  pm: "Highlights goal health, active milestones, and delivery status across the workspace.",
+  exec: "Focuses on OKR progress, portfolio health scores, and strategic summaries.",
+  eng: "Surfaces your assigned tasks, blockers, active milestones, and technical specs.",
+  marketing: "Tracks campaign goals, launch milestones, and go-to-market documentation.",
+};
+
 const VIEW_OPTIONS = ROLES.filter(
   (r): r is RoleOption & { value: DashboardView } => r.value !== "admin"
-);
+).map((r) => ({
+  ...r,
+  description: VIEW_LENS_DESCRIPTIONS[r.value],
+}));
 
 interface DashboardViewSwitcherProps {
   workspaceId: string;

@@ -1239,7 +1239,7 @@ export async function undoBoardAction(
 
       const actor = await prisma.user.findUnique({
         where: { id: userId },
-        select: { name: true },
+        select: { name: true, email: true },
       });
 
       // Restore via the shared module so the invariant + notifications stay central.
@@ -1248,7 +1248,8 @@ export async function undoBoardAction(
         workspaceId,
         taskTitle: task.title,
         actorId: userId,
-        actorName: actor?.name || "A team member",
+        actorName: actor?.name,
+        actorEmail: actor?.email,
         assignees: prevAssignees,
       });
 

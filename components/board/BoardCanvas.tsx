@@ -160,6 +160,15 @@ export function BoardCanvas({
   const [layoutMode, setLayoutMode] = useState<BoardLayoutMode>(initialLayoutMode);
   const [layoutSidePanelOpen, setLayoutSidePanelOpen] = useState(false);
   const [aiCommandOpen, setAiCommandOpen] = useState(false);
+  const [boardSearch, setBoardSearch] = useState("");
+  const [boardFilter, setBoardFilter] = useState("all");
+  const [moveUndoStack, setMoveUndoStack] = useState<
+    Array<{ itemId: string; fromX: number; fromY: number; toX: number; toY: number }>
+  >([]);
+  const [moveRedoStack, setMoveRedoStack] = useState<
+    Array<{ itemId: string; fromX: number; fromY: number; toX: number; toY: number }>
+  >([]);
+  const hasAutoFittedRef = useRef(false);
 
   // Sync layout preference from localStorage ONLY if cookie wasn't explicitly set
   useEffect(() => {
@@ -626,6 +635,8 @@ export function BoardCanvas({
       const prevY = existingPending ? existingPending.prevY : item.y;
       pendingMoves.current.set(itemId, { x: newX, y: newY, prevX, prevY });
 
+      setMoveUndoStack((prev) => [...prev.slice(-29), { itemId, fromX: item.x, fromY: item.y, toX: newX, toY: newY }]);
+      setMoveRedoStack([]);
       moveItem(itemId, newX, newY);
 
       sendEvent({
@@ -690,7 +701,7 @@ export function BoardCanvas({
 
   // Viewport-aware spawn coordinates so new cards appear right in front of the user
   const getSpawnPosition = useCallback(
-    (_entityType: "goal" | "milestone" | "note", cardWidth: number, cardHeight: number) => {
+    (_entityType: "goal" | "milestone" | "task" | "note", cardWidth: number, cardHeight: number) => {
       const rect = canvasRef.current?.getBoundingClientRect();
       const z = zoomRef.current || 1;
       const viewCenterX = rect
@@ -1554,6 +1565,333 @@ export function BoardCanvas({
     ? (useBoardStore.getState().itemsById[selectedId] ?? null)
     : null;
 
+  const fitToScreen = useCallback(() => {
+    const container = canvasRef.current;
+    if (!container || items.length === 0) return;
+    const rect = container.getBoundingClientRect();
+    const availW = Math.max(240, rect.width - (selectedId ? 460 : 80));
+    const availH = Math.max(220, rect.height - 120);
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const it of items) {
+      minX = Math.min(minX, it.x);
+      minY = Math.min(minY, it.y);
+      maxX = Math.max(maxX, it.x + (it.width ?? 220));
+      maxY = Math.max(maxY, it.y + (it.height ?? 130));
+    }
+    const contentW = Math.max(160, maxX - minX);
+    const contentH = Math.max(120, maxY - minY);
+    const nextZoom = Math.min(1.15, Math.max(0.35, Math.min(availW / contentW, availH / contentH)));
+    const nextPanX = Math.round((availW - contentW * nextZoom) / 2 - minX * nextZoom + 36);
+    const nextPanY = Math.round((availH - contentH * nextZoom) / 2 - minY * nextZoom + 32);
+
+    panRef.current = { x: nextPanX, y: nextPanY };
+    zoomRef.current = nextZoom;
+    applyTransformDOM(nextPanX, nextPanY, nextZoom);
+    setPan({ x: nextPanX, y: nextPanY });
+    setZoom(nextZoom);
+  }, [items, selectedId, applyTransformDOM]);
+
+  // Auto-fit once on initial mount when cards extend beyond the viewport
+  useEffect(() => {
+    if (hasAutoFittedRef.current || layoutMode !== "canvas" || items.length === 0) return;
+    const container = canvasRef.current;
+    if (!container) return;
+    hasAutoFittedRef.current = true;
+    const rect = container.getBoundingClientRect();
+    const clipped = items.some(
+      (it) =>
+        it.x < 16 ||
+        it.y < 16 ||
+        it.x + (it.width ?? 220) > rect.width - 24 ||
+        it.y + (it.height ?? 130) > rect.height - 72
+    );
+    if (clipped) {
+      requestAnimationFrame(() => fitToScreen());
+    }
+  }, [items, layoutMode, fitToScreen]);
+
+  const handleCombinedUndo = useCallback(() => {
+    if (undoStack.length > 0) {
+      void handleUndo();
+      return;
+    }
+    if (moveUndoStack.length === 0) return;
+    const entry = moveUndoStack[moveUndoStack.length - 1];
+    setMoveUndoStack((prev) => prev.slice(0, -1));
+    setMoveRedoStack((prev) => [...prev, entry]);
+    moveItem(entry.itemId, entry.fromX, entry.fromY);
+    fetch(`/api/board-items/${entry.itemId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ x: entry.fromX, y: entry.fromY }),
+    }).catch(() => {});
+  }, [undoStack.length, handleUndo, moveUndoStack, moveItem]);
+
+  const handleCombinedRedo = useCallback(() => {
+    if (moveRedoStack.length === 0) return;
+    const entry = moveRedoStack[moveRedoStack.length - 1];
+    setMoveRedoStack((prev) => prev.slice(0, -1));
+    setMoveUndoStack((prev) => [...prev, entry]);
+    moveItem(entry.itemId, entry.toX, entry.toY);
+    fetch(`/api/board-items/${entry.itemId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ x: entry.toX, y: entry.toY }),
+    }).catch(() => {});
+  }, [moveRedoStack, moveItem]);
+
+  // Global board keyboard shortcuts (Undo/Redo, Fit, Reset) when outside text inputs
+  useEffect(() => {
+    function onWindowKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (inEditable) return;
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleCombinedRedo();
+        } else {
+          handleCombinedUndo();
+        }
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        handleCombinedRedo();
+        return;
+      }
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && layoutMode === "canvas") {
+        if (e.key.toLowerCase() === "f") {
+          e.preventDefault();
+          fitToScreen();
+        } else if (e.key === "0") {
+          e.preventDefault();
+          setZoom(1);
+          setPan({ x: 0, y: 0 });
+          panRef.current = { x: 0, y: 0 };
+          zoomRef.current = 1;
+          applyTransformDOM(0, 0, 1);
+        }
+      }
+    }
+    window.addEventListener("keydown", onWindowKeyDown);
+    return () => window.removeEventListener("keydown", onWindowKeyDown);
+  }, [handleCombinedUndo, handleCombinedRedo, fitToScreen, layoutMode, applyTransformDOM]);
+
+  const handleDuplicateCard = useCallback(
+    async (itemId: string) => {
+      const src = useBoardStore.getState().itemsById[itemId];
+      if (!src) return;
+      try {
+        const res = await fetch("/api/board-items", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            workspaceId,
+            entityType: src.entityType,
+            x: Math.round(src.x + 32),
+            y: Math.round(src.y + 32),
+            width: src.width ?? 220,
+            height: src.height ?? 130,
+            label: src.label ? `${src.label} (copy)` : undefined,
+            color: src.color ?? undefined,
+            linkedGoalId: src.linkedGoalId ?? undefined,
+            linkedMilestoneId: src.linkedMilestoneId ?? undefined,
+            linkedTaskId: src.linkedTaskId ?? undefined,
+          }),
+        });
+        if (!res.ok) {
+          toast({ type: "error", title: "Could not duplicate card" });
+          return;
+        }
+        const data = await res.json();
+        const duplicated: BoardItemFull = {
+          ...data.boardItem,
+          linkedGoal: src.linkedGoal ?? data.boardItem.linkedGoal ?? null,
+          linkedMilestone: src.linkedMilestone ?? data.boardItem.linkedMilestone ?? null,
+        };
+        addItem(duplicated);
+        setSelectedId(duplicated.id);
+        toast({ type: "success", title: "Card duplicated" });
+      } catch {
+        toast({ type: "error", title: "Connection error", description: "Could not duplicate card." });
+      }
+    },
+    [workspaceId, addItem, toast]
+  );
+
+  const handleAutoArrange = useCallback(() => {
+    if (items.length === 0) return;
+    const goalCards = items.filter((i) => i.entityType === "goal");
+    const msCards = items.filter((i) => i.entityType === "milestone");
+    const otherCards = items.filter((i) => i.entityType !== "goal" && i.entityType !== "milestone");
+
+    const updates: Array<{ id: string; x: number; y: number }> = [];
+    let goalY = 60;
+    let msY = 60;
+
+    for (const g of goalCards) {
+      updates.push({ id: g.id, x: 80, y: goalY });
+      const childMs = msCards.filter(
+        (m) => (m.linkedGoalId ?? m.linkedMilestone?.goalId) === g.linkedGoalId
+      );
+      const startY = Math.max(goalY, msY);
+      let curY = startY;
+      for (const m of childMs) {
+        updates.push({ id: m.id, x: 380, y: curY });
+        curY += (m.height ?? 140) + 28;
+      }
+      msY = Math.max(msY, curY);
+      goalY = Math.max(goalY + (g.height ?? 140) + 36, curY);
+    }
+
+    const placedIds = new Set(updates.map((u) => u.id));
+    for (const m of msCards) {
+      if (!placedIds.has(m.id)) {
+        updates.push({ id: m.id, x: 380, y: msY });
+        msY += (m.height ?? 140) + 28;
+      }
+    }
+    let otherY = 60;
+    for (const o of otherCards) {
+      updates.push({ id: o.id, x: 680, y: otherY });
+      otherY += (o.height ?? 120) + 28;
+    }
+
+    for (const u of updates) {
+      moveItem(u.id, u.x, u.y);
+      fetch(`/api/board-items/${u.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ x: u.x, y: u.y }),
+      }).catch(() => {});
+    }
+    toast({ type: "success", title: "Board arranged cleanly" });
+    requestAnimationFrame(() => fitToScreen());
+  }, [items, moveItem, toast, fitToScreen]);
+
+  const handleExportBoard = useCallback(() => {
+    if (items.length === 0) {
+      toast({ type: "info", title: "Nothing to export", description: "Add cards to the board first." });
+      return;
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const it of items) {
+      minX = Math.min(minX, it.x);
+      minY = Math.min(minY, it.y);
+      maxX = Math.max(maxX, it.x + (it.width ?? 220));
+      maxY = Math.max(maxY, it.y + (it.height ?? 130));
+    }
+    const pad = 48;
+    const vbX = Math.floor(minX - pad);
+    const vbY = Math.floor(minY - pad);
+    const vbW = Math.ceil(maxX - minX + pad * 2);
+    const vbH = Math.ceil(maxY - minY + pad * 2);
+
+    const esc = (s: string) =>
+      s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+    const pathsSvg = connectors
+      .map(
+        (c) =>
+          `<path d="${c.path}" stroke="${c.color}" stroke-width="2" fill="none" stroke-opacity="0.65" />`
+      )
+      .join("\n");
+
+    const cardsSvg = items
+      .map((it) => {
+        const w = it.width ?? 220;
+        const h = it.height ?? 130;
+        const accent =
+          it.color ||
+          (it.entityType === "goal"
+            ? "#2563EB"
+            : it.entityType === "milestone"
+            ? "#8B5CF6"
+            : it.entityType === "task"
+            ? "#06B6D4"
+            : "#F59E0B");
+        const rawTitle =
+          it.entityType === "milestone"
+            ? (it.linkedMilestone?.title ?? it.label ?? "Milestone")
+            : (it.linkedGoal?.title ?? it.label ?? it.entityType);
+        const displayTitle = rawTitle.length > 32 ? `${rawTitle.slice(0, 31)}…` : rawTitle;
+        return `<g transform="translate(${it.x}, ${it.y})">
+  <rect width="${w}" height="${h}" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" />
+  <rect width="${w}" height="8" rx="4" fill="${accent}" />
+  <text x="14" y="28" font-family="system-ui, sans-serif" font-size="9" font-weight="700" fill="${accent}">${esc(it.entityType.toUpperCase())}</text>
+  <text x="14" y="52" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#0F172A">${esc(displayTitle)}</text>
+</g>`;
+      })
+      .join("\n");
+
+    const svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vbX} ${vbY} ${vbW} ${vbH}" width="${vbW}" height="${vbH}">
+  <rect x="${vbX}" y="${vbY}" width="${vbW}" height="${vbH}" fill="#F8FAFC" />
+  ${pathsSvg}
+  ${cardsSvg}
+</svg>`;
+
+    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `visionboard-${workspaceId}.svg`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast({ type: "success", title: "Board exported as SVG" });
+  }, [items, connectors, workspaceId, toast]);
+
+  const goalMilestoneSummaries = useMemo(() => {
+    const map = new Map<string, { milestoneCount: number; doneTasks: number; totalTasks: number }>();
+    for (const m of milestones) {
+      const cur = map.get(m.goalId) ?? { milestoneCount: 0, doneTasks: 0, totalTasks: 0 };
+      const mTasks = m.tasks ?? [];
+      cur.milestoneCount += 1;
+      cur.totalTasks += mTasks.length;
+      cur.doneTasks += mTasks.filter((t) => t.status === "done").length;
+      map.set(m.goalId, cur);
+    }
+    return map;
+  }, [milestones]);
+
+  const isCardMatchingFilter = useCallback(
+    (it: BoardItemFull) => {
+      const q = boardSearch.trim().toLowerCase();
+      if (boardFilter !== "all") {
+        if (boardFilter === "at_risk") {
+          const isGoalRisk = it.entityType === "goal" && (it.linkedGoal?.healthScore ?? 100) < 45;
+          const isMsDelayed = it.entityType === "milestone" && it.linkedMilestone?.status === "delayed";
+          if (!isGoalRisk && !isMsDelayed) return false;
+        } else if (it.entityType !== boardFilter) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      const title =
+        (it.entityType === "milestone"
+          ? it.linkedMilestone?.title
+          : it.linkedGoal?.title ?? it.linkedMilestone?.title) ??
+        it.label ??
+        "";
+      return title.toLowerCase().includes(q);
+    },
+    [boardFilter, boardSearch]
+  );
+
   const canvasSize = useMemo(() => {
     if (items.length === 0) return { width: 2000, height: 1500 };
     let maxX = 0;
@@ -1608,8 +1946,18 @@ export function BoardCanvas({
 
       <BoardToolbar
         zoom={zoom}
-        onZoomIn={() => setZoom((z) => Math.min(2, z + 0.1))}
-        onZoomOut={() => setZoom((z) => Math.max(0.3, z - 0.1))}
+        onZoomIn={() => {
+          const next = Math.min(2, zoomRef.current + 0.1);
+          zoomRef.current = next;
+          applyTransformDOM(panRef.current.x, panRef.current.y, next);
+          setZoom(next);
+        }}
+        onZoomOut={() => {
+          const next = Math.max(0.3, zoomRef.current - 0.1);
+          zoomRef.current = next;
+          applyTransformDOM(panRef.current.x, panRef.current.y, next);
+          setZoom(next);
+        }}
         onZoomReset={() => {
           setZoom(1);
           setPan({ x: 0, y: 0 });
@@ -1617,6 +1965,18 @@ export function BoardCanvas({
           zoomRef.current = 1;
           applyTransformDOM(0, 0, 1);
         }}
+        onFitToScreen={fitToScreen}
+        canUndo={undoStack.length > 0 || moveUndoStack.length > 0}
+        canRedo={moveRedoStack.length > 0}
+        onUndo={handleCombinedUndo}
+        onRedo={handleCombinedRedo}
+        onAutoArrange={handleAutoArrange}
+        onExportBoard={handleExportBoard}
+        boardSearch={boardSearch}
+        onBoardSearchChange={setBoardSearch}
+        boardFilter={boardFilter}
+        onBoardFilterChange={setBoardFilter}
+        inspectorOpen={Boolean(selectedItem)}
         workspaceId={workspaceId}
         goals={goals}
         milestones={milestones}
@@ -1634,6 +1994,7 @@ export function BoardCanvas({
         activeCollaborators={activeCollaborators}
         sendEvent={sendEvent}
         layoutMode={layoutMode}
+        onSelectLayoutMode={changeLayoutMode}
         onToggleLayoutSidePanel={() => setLayoutSidePanelOpen((prev) => !prev)}
         onOpenAICommand={() => setAiCommandOpen(true)}
       />
@@ -1655,6 +2016,8 @@ export function BoardCanvas({
       {aiCommandOpen && (
         <NLCommandBar
           workspaceId={workspaceId}
+          sampleGoalTitle={goals[0]?.title}
+          sampleMilestoneTitle={milestones[0]?.title}
           onClose={() => setAiCommandOpen(false)}
           onAction={handleAIAction}
         />
@@ -1768,9 +2131,16 @@ export function BoardCanvas({
                   item={item}
                   zoom={zoom}
                   isSelected={selectedId === item.id}
+                  dimmed={!isCardMatchingFilter(item)}
+                  goalMilestoneSummary={
+                    item.entityType === "goal" && item.linkedGoalId
+                      ? (goalMilestoneSummaries.get(item.linkedGoalId) ?? null)
+                      : null
+                  }
                   remoteViewers={viewersByCard[item.id]}
                   onSelect={handleSelectCard}
                   onDelete={handleDeleteCard}
+                  onDuplicate={handleDuplicateCard}
                 />
               ))}
             </DndContext>
@@ -1792,6 +2162,13 @@ export function BoardCanvas({
             updateBoardItem(updated.id, updated);
           }}
           onItemDeleted={handleDeleteCard}
+          onItemDuplicated={handleDuplicateCard}
+          onGoalUpdated={(updatedGoal) => {
+            setGoals((prev) => prev.map((g) => (g.id === updatedGoal.id ? updatedGoal : g)));
+          }}
+          onMilestoneUpdated={(updatedMs) => {
+            setMilestones((prev) => prev.map((m) => (m.id === updatedMs.id ? updatedMs : m)));
+          }}
           onItemStatusChange={handleItemStatusChange}
         />
       )}

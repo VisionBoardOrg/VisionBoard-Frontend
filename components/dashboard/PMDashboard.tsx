@@ -38,7 +38,7 @@ export function PMDashboard({ workspace, userName }: PMDashboardProps) {
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <KPICard label="Active Goals" value={workspace._count.goals} icon={Target} />
-        <KPICard label="Overall Health" value={goals.length > 0 ? `${avgHealth}%` : "—"} icon={HeartPulse} />
+        <KPICard label="Avg Goal Health" value={goals.length > 0 ? `${avgHealth}/100` : "—"} icon={HeartPulse} />
         <KPICard label="Team Members" value={workspace._count.members} icon={Users} />
         <KPICard label="Connected Docs" value={workspace._count.documents} icon={FileText} />
       </div>
@@ -97,7 +97,9 @@ export function PMDashboard({ workspace, userName }: PMDashboardProps) {
                     <div key={g.id}>
                       <div className="flex items-center justify-between gap-2 text-xs mb-1">
                         <span className="text-slate truncate">{g.title}</span>
-                        <span className="text-muted shrink-0">{done}/{total} milestones</span>
+                        <span className="text-muted shrink-0">
+                          {done}/{total} milestones ({pct}%)
+                        </span>
                       </div>
                       <div className="h-1.5 bg-border rounded-full overflow-hidden">
                         <div className="h-full bg-blue rounded-full transition-all" style={{ width: `${pct}%` }} />

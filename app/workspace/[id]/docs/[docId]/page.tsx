@@ -2,10 +2,20 @@ import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { DocEditor } from "@/components/docs/DocEditorDynamic";
-import { getSlimWorkspaceMembership } from "@/lib/workspace-data";
+import { getSlimWorkspaceMembership, getWorkspaceName } from "@/lib/workspace-data";
 
 interface EditDocPageProps {
   params: Promise<{ id: string; docId: string }>;
+}
+
+export async function generateMetadata({ params }: EditDocPageProps) {
+  const { id, docId } = await params;
+  const [workspace, doc] = await Promise.all([
+    getWorkspaceName(id),
+    prisma.document.findUnique({ where: { id: docId }, select: { title: true, workspaceId: true } }),
+  ]);
+  const docTitle = doc && doc.workspaceId === id ? doc.title : "Document";
+  return { title: `${docTitle} — ${workspace?.name ?? "Docs"}` };
 }
 
 export default async function EditDocPage({ params }: EditDocPageProps) {
@@ -15,7 +25,15 @@ export default async function EditDocPage({ params }: EditDocPageProps) {
 
   const [member, doc, goals, milestones, tasks] = await Promise.all([
     getSlimWorkspaceMembership(id, session.user.id),
-    prisma.document.findUnique({ where: { id: docId } }),
+    prisma.document.findUnique({
+      where: { id: docId },
+      include: {
+        comments: {
+          include: { author: { select: { id: true, name: true, image: true } } },
+          orderBy: { createdAt: "asc" },
+        },
+      },
+    }),
     prisma.goal.findMany({ where: { workspaceId: id }, select: { id: true, title: true } }),
     prisma.milestone.findMany({
       where: { goal: { workspaceId: id } },
@@ -47,6 +65,8 @@ export default async function EditDocPage({ params }: EditDocPageProps) {
   return (
     <DocEditor
       workspaceId={id}
+      currentUserId={session.user.id}
+      isAdmin={member.role === "admin"}
       initialData={{
         id: doc.id,
         title: doc.title,
@@ -55,6 +75,12 @@ export default async function EditDocPage({ params }: EditDocPageProps) {
         linkedMilestoneId: doc.linkedMilestoneId,
         linkedTaskId: doc.linkedTaskId,
       }}
+      initialComments={doc.comments.map((c) => ({
+        id: c.id,
+        body: c.body,
+        createdAt: c.createdAt.toISOString(),
+        author: c.author,
+      }))}
       goals={goals}
       milestones={milestones.map((m) => ({
         id: m.id,

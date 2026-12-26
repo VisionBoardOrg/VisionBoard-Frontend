@@ -3,18 +3,26 @@
 import {
   ZoomIn,
   ZoomOut,
+  Maximize2,
+  Undo2,
+  Redo2,
   Plus,
   Target,
   Milestone,
   StickyNote,
+  ListTodo,
   ChevronDown,
   X,
   Check,
   RefreshCw,
   LayoutGrid,
   Kanban,
-  SlidersHorizontal,
   Sparkles,
+  Search,
+  Filter,
+  Download,
+  HelpCircle,
+  Wand2,
 } from "lucide-react";
 import type { GoalSimple, MilestoneWithTasks, BoardItemFull } from "@/types/board";
 import type { PresenceUser } from "@/store/cursor-store";
@@ -48,6 +56,18 @@ interface BoardToolbarProps {
   onZoomIn: () => void;
   onZoomOut: () => void;
   onZoomReset: () => void;
+  onFitToScreen?: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onAutoArrange?: () => void;
+  onExportBoard?: () => void;
+  boardSearch?: string;
+  onBoardSearchChange?: (q: string) => void;
+  boardFilter?: string;
+  onBoardFilterChange?: (f: string) => void;
+  inspectorOpen?: boolean;
   workspaceId: string;
   goals: GoalSimple[];
   milestones: MilestoneWithTasks[];
@@ -56,7 +76,7 @@ interface BoardToolbarProps {
   onItemReconciled?: (tempId: string, realItem: BoardItemFull) => void;
   /** Optional viewport-aware spawn position resolver */
   getSpawnPosition?: (
-    entityType: "goal" | "milestone" | "note",
+    entityType: "goal" | "milestone" | "task" | "note",
     cardWidth: number,
     cardHeight: number
   ) => { x: number; y: number };
@@ -71,6 +91,8 @@ interface BoardToolbarProps {
   sendEvent?: (event: Record<string, unknown>) => void;
   /** Current active layout mode */
   layoutMode?: "canvas" | "kanban";
+  /** Direct layout mode switch (compact segmented toggle) */
+  onSelectLayoutMode?: (mode: "canvas" | "kanban") => void;
   /** Callback to open/toggle layout side panel */
   onToggleLayoutSidePanel?: () => void;
   /** Callback to open natural-language AI board edit command bar */
@@ -82,6 +104,18 @@ export function BoardToolbar({
   onZoomIn,
   onZoomOut,
   onZoomReset,
+  onFitToScreen,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
+  onAutoArrange,
+  onExportBoard,
+  boardSearch = "",
+  onBoardSearchChange,
+  boardFilter = "all",
+  onBoardFilterChange,
+  inspectorOpen = false,
   workspaceId,
   goals,
   milestones,
@@ -95,11 +129,14 @@ export function BoardToolbar({
   activeCollaborators = [],
   sendEvent,
   layoutMode = "canvas",
+  onSelectLayoutMode,
   onToggleLayoutSidePanel,
   onOpenAICommand,
 }: BoardToolbarProps) {
   const { toast } = useToast();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [pickerType, setPickerType] = useState<"goal" | "milestone" | null>(null);
   const [adding, setAdding] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -229,7 +266,7 @@ export function BoardToolbar({
   }, [menuOpen]);
 
   async function createItem(
-    entityType: "goal" | "milestone" | "note",
+    entityType: "goal" | "milestone" | "task" | "note",
     linkedId?: string,
     label?: string,
     explicitGoalId?: string
@@ -276,6 +313,10 @@ export function BoardToolbar({
       if (goalId) body.linkedGoalId = goalId;
     }
     if (entityType === "note") body.label = label ?? "New note";
+    if (entityType === "task") {
+      body.label = label ?? "Task checklist card";
+      if (milestones[0]?.id) body.linkedMilestoneId = milestones[0].id;
+    }
 
     const tempId = `temp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const linkedGoal =
@@ -294,17 +335,28 @@ export function BoardToolbar({
       height: cardHeight,
       entityType,
       color: null,
-      label: entityType === "note" ? (label ?? "New note") : null,
+      label:
+        entityType === "note"
+          ? (label ?? "New note")
+          : entityType === "task"
+          ? (label ?? "Task checklist card")
+          : null,
       linkedGoalId:
         entityType === "goal"
           ? (linkedId ?? null)
           : entityType === "milestone"
           ? (explicitGoalId ?? linkedMilestone?.goalId ?? null)
           : null,
-      linkedMilestoneId: entityType === "milestone" ? (linkedId ?? null) : null,
+      linkedMilestoneId:
+        entityType === "milestone"
+          ? (linkedId ?? null)
+          : entityType === "task"
+          ? (milestones[0]?.id ?? null)
+          : null,
       linkedTaskId: null,
       linkedGoal,
-      linkedMilestone,
+      linkedMilestone:
+        entityType === "task" ? (milestones[0] ?? null) : linkedMilestone,
     };
 
     onItemAdded(optimisticItem);
@@ -394,9 +446,128 @@ export function BoardToolbar({
 
   return (
     <>
-      {/* Bottom floating toolbar — spans the canvas, stays fixed during pan/zoom */}
-      <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 bg-white border border-border rounded-xl shadow-sm px-2 py-1.5 max-w-[calc(100%-1.5rem)] overflow-x-auto no-scrollbar">
-        {/* Zoom controls — Canvas mode only */}
+      {/* Filter / Search floating popover */}
+      {filterPopoverOpen && (
+        <div
+          role="region"
+          aria-label="Filter and search board cards"
+          className={`absolute bottom-16 -translate-x-1/2 z-20 bg-white border border-border rounded-xl shadow-lg p-3 w-72 space-y-2.5 ${
+            inspectorOpen ? "left-1/2 sm:left-[calc((100%-440px)/2)]" : "left-1/2"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-ink">Filter Board</span>
+            <button
+              type="button"
+              onClick={() => setFilterPopoverOpen(false)}
+              aria-label="Close board filter"
+              className="text-muted hover:text-ink p-0.5 rounded cursor-pointer"
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="relative">
+            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" aria-hidden="true" />
+            <input
+              type="search"
+              value={boardSearch}
+              onChange={(e) => onBoardSearchChange?.(e.target.value)}
+              placeholder="Find card by title…"
+              aria-label="Search cards on board"
+              className="w-full pl-8 pr-3 py-1.5 text-xs border border-border rounded-lg text-ink focus:border-blue focus:outline-none"
+            />
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {[
+              { id: "all", label: "All" },
+              { id: "goal", label: "Goals" },
+              { id: "milestone", label: "Milestones" },
+              { id: "task", label: "Tasks" },
+              { id: "note", label: "Notes" },
+              { id: "at_risk", label: "At risk" },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                aria-pressed={boardFilter === f.id}
+                onClick={() => onBoardFilterChange?.(f.id)}
+                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border cursor-pointer ${
+                  boardFilter === f.id
+                    ? "bg-blue text-white border-blue"
+                    : "bg-offwhite text-slate border-border hover:text-ink"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+          {(boardSearch || boardFilter !== "all") && (
+            <button
+              type="button"
+              onClick={() => {
+                onBoardSearchChange?.("");
+                onBoardFilterChange?.("all");
+              }}
+              className="text-[11px] text-blue font-semibold hover:underline cursor-pointer"
+            >
+              Reset board filter
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Keyboard Shortcuts legend popover */}
+      {shortcutsOpen && (
+        <div
+          role="region"
+          aria-label="Board keyboard shortcuts"
+          className={`absolute bottom-16 -translate-x-1/2 z-20 bg-white border border-border rounded-xl shadow-lg p-3.5 w-72 space-y-2 text-xs ${
+            inspectorOpen ? "left-1/2 sm:left-[calc((100%-440px)/2)]" : "left-1/2"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-ink">Board Shortcuts</span>
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen(false)}
+              aria-label="Close shortcuts"
+              className="text-muted hover:text-ink p-0.5 rounded cursor-pointer"
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>
+          <dl className="space-y-1.5 text-[11px]">
+            {[
+              ["Pan canvas", "Drag or Arrow keys"],
+              ["Zoom in / out", "Scroll or + / -"],
+              ["Fit all cards", "F"],
+              ["Reset zoom (100%)", "0"],
+              ["Undo / Redo", "Ctrl+Z / Ctrl+Y"],
+              ["Deselect / Close", "Esc"],
+              ["Command palette", "Ctrl+K"],
+            ].map(([action, keys]) => (
+              <div key={action} className="flex items-center justify-between gap-2">
+                <dt className="text-slate">{action}</dt>
+                <dd className="font-mono text-[10px] bg-offwhite border border-border px-1.5 py-0.5 rounded text-ink">
+                  {keys}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+
+      {/* Bottom floating toolbar — offsets cleanly when CardDetailPanel is open so no buttons get clipped */}
+      <div
+        role="toolbar"
+        aria-label="Board controls"
+        className={`absolute bottom-4 -translate-x-1/2 z-20 flex items-center gap-1 bg-white border border-border rounded-xl shadow-sm px-2 py-1.5 overflow-x-auto no-scrollbar transition-all ${
+          inspectorOpen
+            ? "left-1/2 sm:left-[calc((100%-440px)/2)] max-w-[calc(100%-1.5rem)] sm:max-w-[calc(100%-464px)]"
+            : "left-1/2 max-w-[calc(100%-1.5rem)]"
+        }`}
+      >
+        {/* Zoom & Fit controls — Canvas mode only */}
         {layoutMode === "canvas" && (
           <>
             <ToolbarButton onClick={onZoomOut} title="Zoom out (-)">
@@ -406,7 +577,7 @@ export function BoardToolbar({
             <button
               type="button"
               onClick={onZoomReset}
-              className="px-2.5 py-1 text-xs font-mono text-slate hover:text-ink hover:bg-offwhite rounded-lg transition-colors cursor-pointer"
+              className="px-2 py-1 text-xs font-mono text-slate hover:text-ink hover:bg-offwhite rounded-lg transition-colors cursor-pointer"
               title="Reset zoom and pan (0)"
               aria-label={`Zoom ${Math.round(zoom * 100)} percent, click to reset`}
             >
@@ -416,6 +587,32 @@ export function BoardToolbar({
             <ToolbarButton onClick={onZoomIn} title="Zoom in (+)">
               <ZoomIn size={15} aria-hidden="true" />
             </ToolbarButton>
+
+            {onFitToScreen && (
+              <ToolbarButton onClick={onFitToScreen} title="Fit all cards to screen (F)">
+                <Maximize2 size={14} aria-hidden="true" />
+              </ToolbarButton>
+            )}
+
+            <div className="w-px h-5 bg-border mx-1 shrink-0" />
+
+            {/* Undo / Redo */}
+            {onUndo && (
+              <ToolbarButton onClick={onUndo} disabled={!canUndo} title="Undo (Ctrl+Z)">
+                <Undo2 size={14} aria-hidden="true" />
+              </ToolbarButton>
+            )}
+            {onRedo && (
+              <ToolbarButton onClick={onRedo} disabled={!canRedo} title="Redo (Ctrl+Y)">
+                <Redo2 size={14} aria-hidden="true" />
+              </ToolbarButton>
+            )}
+
+            {onAutoArrange && (
+              <ToolbarButton onClick={onAutoArrange} title="Auto-arrange & tidy cards">
+                <Wand2 size={14} aria-hidden="true" />
+              </ToolbarButton>
+            )}
 
             <div className="w-px h-5 bg-border mx-1 shrink-0" />
           </>
@@ -467,16 +664,28 @@ export function BoardToolbar({
               className="fixed z-[60] bg-white border border-slate-200 rounded-xl shadow-lg py-1 min-w-[205px]"
               style={{ left: menuPos.left, bottom: menuPos.bottom }}
             >
-              {/* Note — Canvas mode only */}
+              {/* Note & Task cards — Canvas mode only */}
               {layoutMode === "canvas" && (
-                <button
-                  type="button"
-                  onClick={() => createItem("note")}
-                  className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <StickyNote size={14} className="text-amber-500" aria-hidden="true" />
-                  <span className="text-slate-700">Note card</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => createItem("note")}
+                    className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <StickyNote size={14} className="text-amber-500" aria-hidden="true" />
+                    <span className="text-slate-700">Note card</span>
+                  </button>
+                  {milestones.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => createItem("task")}
+                      className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <ListTodo size={14} className="text-cyan-600" aria-hidden="true" />
+                      <span className="text-slate-700">Task checklist card</span>
+                    </button>
+                  )}
+                </>
               )}
 
               {/* Goals — Canvas mode only */}
@@ -501,8 +710,8 @@ export function BoardToolbar({
                       onClick={() => setPickerType(pickerType === "goal" ? null : "goal")}
                       className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
                     >
-                      <Target size={14} className="text-blue-300" aria-hidden="true" />
-                      <span className="text-slate-700 flex-1">Goal card</span>
+                      <Target size={14} className="text-blue-400" aria-hidden="true" />
+                      <span className="text-slate-700 flex-1">Link existing goal…</span>
                       <ChevronDown
                         size={11}
                         aria-hidden="true"
@@ -561,8 +770,8 @@ export function BoardToolbar({
                   onClick={() => setPickerType(pickerType === "milestone" ? null : "milestone")}
                   className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
                 >
-                  <Milestone size={14} className="text-violet-300" aria-hidden="true" />
-                  <span className="text-slate-700 flex-1">Milestone card</span>
+                  <Milestone size={14} className="text-violet-400" aria-hidden="true" />
+                  <span className="text-slate-700 flex-1">Link existing milestone…</span>
                   <ChevronDown
                     size={11}
                     aria-hidden="true"
@@ -606,22 +815,93 @@ export function BoardToolbar({
 
         <div className="w-px h-5 bg-border mx-1 shrink-0" />
 
-        {/* Layout side panel switcher */}
-        <button
-          type="button"
-          onClick={onToggleLayoutSidePanel}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200/80 rounded-lg transition-colors border border-slate-200/80 shadow-2xs shrink-0 cursor-pointer"
-          title="Switch Board Layouts"
-          aria-label={`Current layout: ${layoutMode}. Click to switch board layouts.`}
-        >
-          {layoutMode === "kanban" ? (
-            <Kanban size={14} className="text-purple-600" aria-hidden="true" />
-          ) : (
+        {/* Compact Segmented Layout Toggle (Canvas vs Kanban — no heavy drawer needed) */}
+        {onSelectLayoutMode ? (
+          <div
+            role="group"
+            aria-label="Board layout mode"
+            className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200/80 shrink-0"
+          >
+            <button
+              type="button"
+              aria-pressed={layoutMode === "canvas"}
+              onClick={() => onSelectLayoutMode("canvas")}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                layoutMode === "canvas"
+                  ? "bg-white text-ink shadow-2xs"
+                  : "text-slate hover:text-ink"
+              }`}
+            >
+              <LayoutGrid size={13} className="text-indigo-600" aria-hidden="true" />
+              <span>Canvas</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={layoutMode === "kanban"}
+              onClick={() => onSelectLayoutMode("kanban")}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                layoutMode === "kanban"
+                  ? "bg-white text-ink shadow-2xs"
+                  : "text-slate hover:text-ink"
+              }`}
+            >
+              <Kanban size={13} className="text-purple-600" aria-hidden="true" />
+              <span>Kanban</span>
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={onToggleLayoutSidePanel}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200/80 rounded-lg transition-colors border border-slate-200/80 shadow-2xs shrink-0 cursor-pointer"
+            title="Switch Board Layouts"
+          >
             <LayoutGrid size={14} className="text-indigo-600" aria-hidden="true" />
-          )}
-          <span>{layoutMode === "kanban" ? "Kanban" : "Canvas"}</span>
-          <SlidersHorizontal size={12} className="text-slate-400 ml-0.5" aria-hidden="true" />
-        </button>
+            <span>{layoutMode === "kanban" ? "Kanban" : "Canvas"}</span>
+          </button>
+        )}
+
+        {/* Filter, Export & Shortcuts */}
+        {layoutMode === "canvas" && (
+          <>
+            <div className="w-px h-5 bg-border mx-1 shrink-0" />
+            <button
+              type="button"
+              aria-pressed={filterPopoverOpen || Boolean(boardSearch) || boardFilter !== "all"}
+              onClick={() => {
+                setFilterPopoverOpen((v) => !v);
+                setShortcutsOpen(false);
+              }}
+              title="Search or filter board cards"
+              aria-label="Search or filter board cards"
+              className={`p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 ${
+                boardSearch || boardFilter !== "all"
+                  ? "bg-blue-faint text-blue font-semibold"
+                  : "text-slate hover:text-ink hover:bg-offwhite"
+              }`}
+            >
+              <Filter size={14} aria-hidden="true" />
+            </button>
+            {onExportBoard && (
+              <ToolbarButton onClick={onExportBoard} title="Export board as SVG">
+                <Download size={14} aria-hidden="true" />
+              </ToolbarButton>
+            )}
+            <button
+              type="button"
+              aria-pressed={shortcutsOpen}
+              onClick={() => {
+                setShortcutsOpen((v) => !v);
+                setFilterPopoverOpen(false);
+              }}
+              title="Keyboard shortcuts (?)"
+              aria-label="Keyboard shortcuts"
+              className="p-1.5 text-slate hover:text-ink hover:bg-offwhite rounded-lg transition-colors cursor-pointer shrink-0"
+            >
+              <HelpCircle size={14} aria-hidden="true" />
+            </button>
+          </>
+        )}
 
         {/* AI Board Edit trigger */}
         {onOpenAICommand && (

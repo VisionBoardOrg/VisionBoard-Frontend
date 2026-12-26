@@ -2,12 +2,14 @@ import { Resend } from "resend";
 import nodemailer from "nodemailer";
 import crypto from "crypto";
 import { prisma } from "@/lib/prisma";
+import { getSafeCallbackUrl } from "@/lib/safe-redirect";
 
 interface SendVerificationEmailArgs {
   userId: string;
   email: string;
   name?: string | null;
   origin?: string;
+  callbackUrl?: string | null;
 }
 
 export interface EmailDispatchResult {
@@ -21,6 +23,7 @@ export async function sendVerificationEmail({
   email,
   name,
   origin,
+  callbackUrl,
 }: SendVerificationEmailArgs): Promise<EmailDispatchResult> {
   const baseUrl =
     origin ||
@@ -45,7 +48,12 @@ export async function sendVerificationEmail({
     },
   });
 
-  const verifyUrl = `${baseUrl}/api/auth/verify-email?token=${token}`;
+  const safeCallback = getSafeCallbackUrl(callbackUrl, "");
+  const callbackQuery =
+    safeCallback && safeCallback !== "/dashboard"
+      ? `&callbackUrl=${encodeURIComponent(safeCallback)}`
+      : "";
+  const verifyUrl = `${baseUrl}/api/auth/verify-email?token=${token}${callbackQuery}`;
   const userName = name || email.split("@")[0];
   const subject = "✉️ Verify your VisionBoard email address";
 

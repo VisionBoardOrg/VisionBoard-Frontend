@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { ArrowRight, Target } from "lucide-react";
 import { MetricBar } from "./MetricBar";
 import { GoalHealthScore } from "./GoalHealthScore";
@@ -89,10 +90,21 @@ export function ExecDashboard({ workspace }: ExecDashboardProps) {
             <div className="mt-3 space-y-1.5">
               {workspace.members.slice(0, 4).map((m) => (
                 <div key={m.userId} className="flex items-center gap-2 text-xs text-slate">
-                  <div className="w-5 h-5 rounded-full bg-blue-light flex items-center justify-center text-blue font-bold uppercase text-[9px] shrink-0">
-                    {m.user.name?.[0] ?? "?"}
-                  </div>
-                  <span className="truncate">{m.user.name}</span>
+                  {m.user.image ? (
+                    <Image
+                      src={m.user.image}
+                      alt={m.user.name ?? m.user.email}
+                      width={20}
+                      height={20}
+                      unoptimized
+                      className="w-5 h-5 rounded-full object-cover border border-border shrink-0"
+                    />
+                  ) : (
+                    <div className="w-5 h-5 rounded-full bg-blue-light flex items-center justify-center text-blue font-bold uppercase text-[9px] shrink-0">
+                      {(m.user.name ?? m.user.email)?.[0] ?? "?"}
+                    </div>
+                  )}
+                  <span className="truncate">{m.user.name ?? m.user.email}</span>
                   <span className="ml-auto text-muted shrink-0">{formatRoleLabel(m.role)}</span>
                 </div>
               ))}
@@ -119,11 +131,13 @@ export function ExecDashboard({ workspace }: ExecDashboardProps) {
                   return (
                     <div key={g.id} className="flex items-center gap-2">
                       <div
-                        className={`w-2 h-2 rounded-full shrink-0 ${h >= 70 ? "bg-success" : h >= 40 ? "bg-warning" : "bg-danger"}`}
+                        className={`w-2 h-2 rounded-full shrink-0 ${h >= 80 ? "bg-success" : h >= 50 ? "bg-warning" : "bg-danger"}`}
                         aria-hidden="true"
                       />
                       <span className="text-xs text-slate truncate flex-1">{g.title}</span>
-                      <span className="text-xs font-semibold text-ink shrink-0">{h}%</span>
+                      <span className="text-xs font-semibold text-ink shrink-0" title="Goal Health Score">
+                        {h}/100 health
+                      </span>
                     </div>
                   );
                 })}

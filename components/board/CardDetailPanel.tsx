@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import {
   X,
   Link2,
@@ -15,7 +16,11 @@ import {
   Plus,
   Trash2,
   Calendar,
+  Copy,
+  ExternalLink,
+  Palette,
 } from "lucide-react";
+import { GoalHealthScore } from "@/components/dashboard/GoalHealthScore";
 import type {
   BoardItemFull,
   GoalSimple,
@@ -947,7 +952,14 @@ function TaskRow({
                     className="flex items-center gap-2 flex-1 min-w-0 text-left cursor-pointer"
                   >
                     <MemberAvatar user={m} size={18} />
-                    <span className="text-xs text-slate-700 truncate">{m.name ?? "Unknown"}</span>
+                    <div className="min-w-0 flex-1">
+                      <span className="text-xs text-slate-700 truncate block">{m.name ?? "Unknown"}</span>
+                      {assignment?.assignedBy?.name && (
+                        <span className="text-[10px] text-slate-400 truncate block">
+                          Assigned by {assignment.assignedBy.name}
+                        </span>
+                      )}
+                    </div>
                   </button>
                   {assignment && (
                     <button
@@ -1022,6 +1034,7 @@ function MilestoneSection({
   handleMilestoneGoalLink,
   handleMilestoneLink,
   handleMilestoneStatusChange,
+  handleMilestoneMetaSave,
   setLocalTasks,
 }: {
   localItem: BoardItemFull;
@@ -1034,13 +1047,37 @@ function MilestoneSection({
   handleMilestoneGoalLink: (goalId: string | null) => Promise<void>;
   handleMilestoneLink: (milestoneId: string | null) => Promise<void>;
   handleMilestoneStatusChange: (newStatus: string) => Promise<void>;
+  handleMilestoneMetaSave: (patch: { title?: string; targetDate?: string | null }) => Promise<void>;
   setLocalTasks: React.Dispatch<React.SetStateAction<TaskSimple[]>>;
 }) {
   const { toast } = useToast();
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [addingTask, setAddingTask] = useState(false);
   const [taskInputOpen, setTaskInputOpen] = useState(false);
+  const [msTitleInput, setMsTitleInput] = useState(localItem.linkedMilestone?.title ?? "");
+  const [msTargetInput, setMsTargetInput] = useState(() => {
+    if (!localItem.linkedMilestone?.targetDate) return "";
+    const d = new Date(localItem.linkedMilestone.targetDate);
+    return isNaN(d.getTime()) ? "" : d.toISOString().split("T")[0];
+  });
+  const [todayMs, setTodayMs] = useState<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setMsTitleInput(localItem.linkedMilestone?.title ?? "");
+    if (localItem.linkedMilestone?.targetDate) {
+      const d = new Date(localItem.linkedMilestone.targetDate);
+      setMsTargetInput(isNaN(d.getTime()) ? "" : d.toISOString().split("T")[0]);
+    } else {
+      setMsTargetInput("");
+    }
+  }, [localItem.linkedMilestone?.id, localItem.linkedMilestone?.title, localItem.linkedMilestone?.targetDate]);
+
+  useEffect(() => {
+    const now = new Date();
+    now.setHours(0, 0, 0, 0);
+    setTodayMs(now.getTime());
+  }, []);
 
   const defaultDueDate = (() => {
     if (localItem.linkedMilestone?.targetDate) {
@@ -1154,62 +1191,146 @@ function MilestoneSection({
   }, [localTasks]);
 
   const currentMilestoneStatus = localItem.linkedMilestone?.status ?? "planned";
+  const isMilestoneOverdue = (() => {
+    if (!localItem.linkedMilestone?.targetDate || currentMilestoneStatus === "completed" || todayMs === null) {
+      return false;
+    }
+    const d = new Date(localItem.linkedMilestone.targetDate);
+    if (isNaN(d.getTime())) return false;
+    const dueStart = new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()).getTime();
+    return dueStart < todayMs;
+  })();
 
   return (
     <div>
-      {/* Link to goal — Prisma Milestone.goalId is required, so no "None" option */}
-      <div className="relative">
-        <SelectField
-          label="Linked Goal"
-          icon={<Link2 size={11} className="text-blue-500" aria-hidden="true" />}
-          value={localItem.linkedMilestone?.goalId ?? localItem.linkedGoalId ?? null}
-          onChange={async (goalId) => {
-            if (!goalId) return;
-            await handleMilestoneGoalLink(goalId);
-          }}
-          options={goalOptions}
-          placeholder="Link to a goal…"
-          allowNone={false}
-        />
-      </div>
+      {localItem.linkedMilestone ? (
+        <div className="space-y-3 mb-4">
+          {/* Inline Milestone Title */}
+          <div>
+            <label
+              htmlFor="milestone-inline-title"
+              className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1"
+            >
+              Milestone Title
+            </label>
+            <input
+              id="milestone-inline-title"
+              type="text"
+              value={msTitleInput}
+              onChange={(e) => setMsTitleInput(e.target.value)}
+              onBlur={() => {
+                const trimmed = msTitleInput.trim();
+                if (trimmed && trimmed !== localItem.linkedMilestone?.title) {
+                  void handleMilestoneMetaSave({ title: trimmed });
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.currentTarget.blur();
+                }
+              }}
+              className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-300"
+            />
+          </div>
 
-      {/* Link milestone board card to a milestone entity */}
-      <div className="relative">
-        <SelectField
-          label="Milestone"
-          icon={<Link2 size={11} className="text-violet-500" aria-hidden="true" />}
-          value={localItem.linkedMilestoneId ?? null}
-          onChange={handleMilestoneLink}
-          options={milestoneOptions}
-          placeholder="Pick a milestone…"
-        />
-      </div>
+          {/* Status & Due Date side-by-side */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label
+                htmlFor="milestone-status-select"
+                className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1"
+              >
+                Status
+              </label>
+              <select
+                id="milestone-status-select"
+                aria-label="Milestone status"
+                value={
+                  ["planned", "in_progress", "completed", "delayed"].includes(currentMilestoneStatus)
+                    ? currentMilestoneStatus
+                    : "planned"
+                }
+                onChange={(e) => handleMilestoneStatusChange(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-300 cursor-pointer"
+              >
+                <option value="planned">Planned</option>
+                <option value="in_progress">In Progress</option>
+                <option value="delayed">Delayed</option>
+                <option value="completed">Completed</option>
+              </select>
+            </div>
 
-      {/* Editable Milestone Status */}
-      {localItem.linkedMilestone && (
-        <div className="mb-4">
-          <label
-            htmlFor="milestone-status-select"
-            className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1.5"
-          >
-            Status
-          </label>
-          <select
-            id="milestone-status-select"
-            aria-label="Milestone status"
-            value={
-              ["planned", "in_progress", "completed", "delayed"].includes(currentMilestoneStatus)
-                ? currentMilestoneStatus
-                : "planned"
-            }
-            onChange={(e) => handleMilestoneStatusChange(e.target.value)}
-            className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-300 cursor-pointer"
-          >
-            <option value="planned">Planned</option>
-            <option value="in_progress">In Progress</option>
-            <option value="delayed">Delayed</option>
-            <option value="completed">Completed</option>
-          </select>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label
+                  htmlFor="milestone-due-input"
+                  className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider"
+                >
+                  Due Date
+                </label>
+                {isMilestoneOverdue && (
+                  <span className="text-[10px] font-bold text-red-600 bg-red-50 border border-red-200 px-1.5 py-0.2 rounded-full">
+                    Overdue
+                  </span>
+                )}
+              </div>
+              <input
+                id="milestone-due-input"
+                type="date"
+                value={msTargetInput}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setMsTargetInput(val);
+                  void handleMilestoneMetaSave({
+                    targetDate: val ? new Date(`${val}T00:00:00.000Z`).toISOString() : null,
+                  });
+                }}
+                className={`w-full px-2.5 py-1.5 rounded-lg border bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-300 ${
+                  isMilestoneOverdue ? "border-red-300 bg-red-50/30" : "border-slate-200"
+                }`}
+              />
+            </div>
+          </div>
+
+          {/* Collapsible link settings so Tasks remain above the fold */}
+          <details className="rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs">
+            <summary className="cursor-pointer font-medium text-slate-600 select-none">
+              Goal &amp; card link settings
+            </summary>
+            <div className="pt-3 space-y-1">
+              <SelectField
+                label="Linked Goal"
+                icon={<Link2 size={11} className="text-blue-500" aria-hidden="true" />}
+                value={localItem.linkedMilestone?.goalId ?? localItem.linkedGoalId ?? null}
+                onChange={async (goalId) => {
+                  if (!goalId) return;
+                  await handleMilestoneGoalLink(goalId);
+                }}
+                options={goalOptions}
+                placeholder="Link to a goal…"
+                allowNone={false}
+              />
+              <SelectField
+                label="Relink Card to Another Milestone"
+                icon={<Link2 size={11} className="text-violet-500" aria-hidden="true" />}
+                value={localItem.linkedMilestoneId ?? null}
+                onChange={handleMilestoneLink}
+                options={milestoneOptions}
+                placeholder="Pick a milestone…"
+              />
+            </div>
+          </details>
+        </div>
+      ) : (
+        <div className="relative">
+          <SelectField
+            label="Link Existing Milestone"
+            icon={<Link2 size={11} className="text-violet-500" aria-hidden="true" />}
+            value={localItem.linkedMilestoneId ?? null}
+            onChange={handleMilestoneLink}
+            options={milestoneOptions}
+            placeholder="Pick a milestone…"
+          />
         </div>
       )}
 
@@ -1339,8 +1460,21 @@ interface CardDetailPanelProps {
   onClose: () => void;
   onItemUpdated: (updatedItem: BoardItemFull) => void;
   onItemDeleted: (itemId: string, options?: { mode?: "remove-card" | "delete-entity" }) => void | Promise<void>;
+  onItemDuplicated?: (itemId: string) => void;
+  onGoalUpdated?: (goal: GoalSimple) => void;
+  onMilestoneUpdated?: (milestone: MilestoneWithTasks) => void;
   onItemStatusChange?: (itemId: string, newStatus: string) => void | Promise<void>;
 }
+
+const CARD_COLOR_SWATCHES: Array<{ label: string; value: string | null; bg: string }> = [
+  { label: "Default", value: null, bg: "bg-slate-300" },
+  { label: "Blue", value: "#2563EB", bg: "bg-[#2563EB]" },
+  { label: "Violet", value: "#8B5CF6", bg: "bg-[#8B5CF6]" },
+  { label: "Emerald", value: "#10B981", bg: "bg-[#10B981]" },
+  { label: "Amber", value: "#F59E0B", bg: "bg-[#F59E0B]" },
+  { label: "Rose", value: "#EC4899", bg: "bg-[#EC4899]" },
+  { label: "Cyan", value: "#06B6D4", bg: "bg-[#06B6D4]" },
+];
 
 export function CardDetailPanel(props: CardDetailPanelProps) {
   return <CardDetailPanelContent key={props.item.id} {...props} />;
@@ -1355,6 +1489,9 @@ function CardDetailPanelContent({
   onClose,
   onItemUpdated,
   onItemDeleted,
+  onItemDuplicated,
+  onGoalUpdated,
+  onMilestoneUpdated,
   onItemStatusChange,
 }: CardDetailPanelProps) {
   const { toast } = useToast();
@@ -1363,6 +1500,15 @@ function CardDetailPanelContent({
   const [saved, setSaved] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  // Editable Goal fields state
+  const [goalTitleEdit, setGoalTitleEdit] = useState(item.linkedGoal?.title ?? "");
+  const [goalObjEdit, setGoalObjEdit] = useState(item.linkedGoal?.objective ?? "");
+  const [goalDateEdit, setGoalDateEdit] = useState(() => {
+    if (!item.linkedGoal?.targetDate) return "";
+    const d = new Date(item.linkedGoal.targetDate);
+    return isNaN(d.getTime()) ? "" : d.toISOString().split("T")[0];
+  });
 
   const initialMilestoneId = item.linkedMilestoneId ?? item.linkedMilestone?.id;
   const initialLinkedMs = milestones.find((m) => m.id === initialMilestoneId);
@@ -1634,6 +1780,107 @@ function CardDetailPanelContent({
     }
   }
 
+  async function handleMilestoneMetaSave(patch: { title?: string; targetDate?: string | null }) {
+    if (!localItem.linkedMilestoneId || !localItem.linkedMilestone) return;
+    const prevMs = localItem.linkedMilestone;
+    const nextMs: MilestoneWithTasks = {
+      ...prevMs,
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.targetDate !== undefined
+        ? { targetDate: patch.targetDate ? new Date(patch.targetDate) : null }
+        : {}),
+    };
+    const optimistic: BoardItemFull = { ...localItem, linkedMilestone: nextMs };
+    setLocalItem(optimistic);
+    onItemUpdated(optimistic);
+    onMilestoneUpdated?.(nextMs);
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/milestones/${localItem.linkedMilestoneId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        const reverted = { ...localItem, linkedMilestone: prevMs };
+        setLocalItem(reverted);
+        onItemUpdated(reverted);
+        onMilestoneUpdated?.(prevMs);
+        toast({
+          type: "error",
+          title: "Could not save milestone",
+          description: err.error ?? "Changes reverted.",
+        });
+        return;
+      }
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1500);
+    } catch {
+      const reverted = { ...localItem, linkedMilestone: prevMs };
+      setLocalItem(reverted);
+      onItemUpdated(reverted);
+      onMilestoneUpdated?.(prevMs);
+      toast({ type: "error", title: "Connection error", description: "Could not update milestone." });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleGoalPatch(patch: {
+    title?: string;
+    objective?: string;
+    status?: string;
+    targetDate?: string | null;
+  }) {
+    if (!localItem.linkedGoalId || !localItem.linkedGoal) return;
+    const prevGoal = localItem.linkedGoal;
+    const nextGoal: GoalSimple = {
+      ...prevGoal,
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.objective !== undefined ? { objective: patch.objective } : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      ...(patch.targetDate !== undefined
+        ? { targetDate: patch.targetDate ? new Date(patch.targetDate) : null }
+        : {}),
+    };
+    const optimistic: BoardItemFull = { ...localItem, linkedGoal: nextGoal };
+    setLocalItem(optimistic);
+    onItemUpdated(optimistic);
+    onGoalUpdated?.(nextGoal);
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/goals/${localItem.linkedGoalId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        const reverted = { ...localItem, linkedGoal: prevGoal };
+        setLocalItem(reverted);
+        onItemUpdated(reverted);
+        onGoalUpdated?.(prevGoal);
+        toast({
+          type: "error",
+          title: "Could not update goal",
+          description: err.error ?? "Changes reverted.",
+        });
+        return;
+      }
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1500);
+    } catch {
+      const reverted = { ...localItem, linkedGoal: prevGoal };
+      setLocalItem(reverted);
+      onItemUpdated(reverted);
+      onGoalUpdated?.(prevGoal);
+      toast({ type: "error", title: "Connection error", description: "Could not update goal." });
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function executeDelete(mode: "remove-card" | "delete-entity") {
     setDeleting(true);
     try {
@@ -1708,31 +1955,30 @@ function CardDetailPanelContent({
                   "Untitled"}
             </h2>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {saving && <span className="text-[10px] text-white/80 animate-pulse">Saving…</span>}
             {saved && !saving && (
               <span className="text-[10px] text-white/90 flex items-center gap-1">
                 <Check size={10} aria-hidden="true" /> Saved
               </span>
             )}
-            <button
-              type="button"
-              onClick={() => setConfirmDelete((prev) => !prev)}
-              disabled={deleting}
-              aria-label="Delete or remove card"
-              title="Delete or remove card"
-              className={`p-1 rounded-lg transition-colors text-white disabled:opacity-50 cursor-pointer ${
-                confirmDelete ? "bg-red-500 hover:bg-red-600" : "hover:bg-white/20"
-              }`}
-            >
-              <Trash2 size={15} aria-hidden="true" />
-            </button>
+            {onItemDuplicated && (
+              <button
+                type="button"
+                onClick={() => onItemDuplicated(localItem.id)}
+                aria-label="Duplicate card"
+                title="Duplicate card"
+                className="p-1.5 rounded-lg hover:bg-white/20 transition-colors text-white cursor-pointer"
+              >
+                <Copy size={14} aria-hidden="true" />
+              </button>
+            )}
             <button
               type="button"
               onClick={handleClose}
               aria-label="Close panel"
               title="Close panel (Esc)"
-              className="p-1 rounded-lg hover:bg-white/20 transition-colors text-white cursor-pointer"
+              className="p-1.5 rounded-lg hover:bg-white/20 transition-colors text-white cursor-pointer"
             >
               <X size={15} aria-hidden="true" />
             </button>
@@ -1801,50 +2047,139 @@ function CardDetailPanelContent({
 
           {/* ── GOAL CARD ─────────────────── */}
           {entityType === "goal" && localItem.linkedGoal && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span
-                  className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
-                    STATUS_COLORS[localItem.linkedGoal.status] ?? "bg-slate-100 text-slate-600"
-                  }`}
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <GoalHealthScore score={localItem.linkedGoal.healthScore} size="md" />
+                <Link
+                  href={`/workspace/${localItem.workspaceId}/goals/${localItem.linkedGoal.id}`}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue hover:underline"
                 >
-                  {STATUS_LABELS[localItem.linkedGoal.status] ?? localItem.linkedGoal.status}
-                </span>
-                {localItem.linkedGoal.targetDate &&
-                  !isNaN(new Date(localItem.linkedGoal.targetDate).getTime()) && (
-                    <span className="text-[11px] text-slate-500">
-                      Target:{" "}
-                      {new Date(localItem.linkedGoal.targetDate).toLocaleDateString("en-US", {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                      })}
-                    </span>
-                  )}
+                  Open full Goal page <ExternalLink size={12} aria-hidden="true" />
+                </Link>
               </div>
+
               <div>
-                <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
-                  Objective
-                </p>
-                <p className="text-sm text-slate-700 leading-relaxed">
-                  {localItem.linkedGoal.objective}
-                </p>
+                <label
+                  htmlFor="inspector-goal-title"
+                  className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1"
+                >
+                  Goal Title
+                </label>
+                <input
+                  id="inspector-goal-title"
+                  type="text"
+                  value={goalTitleEdit}
+                  onChange={(e) => setGoalTitleEdit(e.target.value)}
+                  onBlur={() => {
+                    const trimmed = goalTitleEdit.trim();
+                    if (trimmed && trimmed !== localItem.linkedGoal?.title) {
+                      void handleGoalPatch({ title: trimmed });
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                  }}
+                  className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-300"
+                />
               </div>
-              <div>
-                <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
-                  Health Score
-                </p>
-                <div className="flex items-center gap-2">
-                  <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-blue-400 to-emerald-400"
-                      style={{ width: `${localItem.linkedGoal.healthScore}%` }}
-                    />
-                  </div>
-                  <span className="text-sm font-bold text-slate-700">
-                    {localItem.linkedGoal.healthScore}%
-                  </span>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label
+                    htmlFor="inspector-goal-status"
+                    className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1"
+                  >
+                    Status
+                  </label>
+                  <select
+                    id="inspector-goal-status"
+                    value={localItem.linkedGoal.status}
+                    onChange={(e) => void handleGoalPatch({ status: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-300 cursor-pointer"
+                  >
+                    <option value="draft">Draft</option>
+                    <option value="active">Active</option>
+                    <option value="completed">Completed</option>
+                    <option value="cancelled">Cancelled</option>
+                  </select>
                 </div>
+
+                <div>
+                  <label
+                    htmlFor="inspector-goal-date"
+                    className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1"
+                  >
+                    Target Date
+                  </label>
+                  <input
+                    id="inspector-goal-date"
+                    type="date"
+                    value={goalDateEdit}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setGoalDateEdit(val);
+                      void handleGoalPatch({
+                        targetDate: val ? new Date(`${val}T00:00:00.000Z`).toISOString() : null,
+                      });
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-300"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="inspector-goal-objective"
+                  className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1"
+                >
+                  Objective
+                </label>
+                <textarea
+                  id="inspector-goal-objective"
+                  rows={3}
+                  value={goalObjEdit}
+                  onChange={(e) => setGoalObjEdit(e.target.value)}
+                  onBlur={() => {
+                    const trimmed = goalObjEdit.trim();
+                    if (trimmed && trimmed !== localItem.linkedGoal?.objective) {
+                      void handleGoalPatch({ objective: trimmed });
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs text-slate-700 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-300 resize-y"
+                />
+              </div>
+
+              {/* Linked Milestones summary */}
+              <div>
+                <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
+                  Linked Milestones ({milestones.filter((m) => m.goalId === localItem.linkedGoal?.id).length})
+                </p>
+                {milestones.filter((m) => m.goalId === localItem.linkedGoal?.id).length === 0 ? (
+                  <p className="text-xs text-slate-400">No milestones linked to this goal yet.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {milestones
+                      .filter((m) => m.goalId === localItem.linkedGoal?.id)
+                      .map((m) => {
+                        const mTasks = m.tasks ?? [];
+                        const done = mTasks.filter((t) => t.status === "done").length;
+                        return (
+                          <div
+                            key={m.id}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-2 text-xs"
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {STATUS_ICON[m.status] ?? STATUS_ICON.planned}
+                              <span className="font-medium text-slate-700 truncate">{m.title}</span>
+                            </div>
+                            <span className="text-[11px] text-slate-500 shrink-0">
+                              {done}/{mTasks.length} tasks
+                            </span>
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1862,6 +2197,7 @@ function CardDetailPanelContent({
               handleMilestoneGoalLink={handleMilestoneGoalLink}
               handleMilestoneLink={handleMilestoneLink}
               handleMilestoneStatusChange={handleMilestoneStatusChange}
+              handleMilestoneMetaSave={handleMilestoneMetaSave}
               setLocalTasks={setLocalTasks}
             />
           )}
@@ -1948,15 +2284,65 @@ function CardDetailPanelContent({
               )}
             </div>
           )}
+
+          {/* ── CARD COLOR & REMOVE/DELETE ACTIONS (separated cleanly from Close ×) ── */}
+          <div className="mt-6 pt-4 border-t border-slate-100 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider inline-flex items-center gap-1">
+                <Palette size={11} aria-hidden="true" /> Card accent
+              </span>
+              <div className="flex items-center gap-1.5">
+                {CARD_COLOR_SWATCHES.map((sw) => {
+                  const active = (localItem.color ?? null) === sw.value;
+                  return (
+                    <button
+                      key={sw.label}
+                      type="button"
+                      aria-label={`Set card color to ${sw.label}`}
+                      aria-pressed={active}
+                      title={sw.label}
+                      onClick={() => void patchBoardItem({ color: sw.value })}
+                      className={`w-4 h-4 rounded-full ${sw.bg} transition-transform cursor-pointer ${
+                        active ? "ring-2 ring-offset-1 ring-slate-700 scale-110" : "hover:scale-110"
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              {onItemDuplicated && (
+                <button
+                  type="button"
+                  onClick={() => onItemDuplicated(localItem.id)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer"
+                >
+                  <Copy size={12} aria-hidden="true" /> Duplicate card
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setConfirmDelete((prev) => !prev)}
+                disabled={deleting}
+                className="ml-auto inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-red-200 text-xs font-semibold text-red-600 hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 size={12} aria-hidden="true" />
+                {entityType === "goal" || entityType === "milestone"
+                  ? "Remove or delete…"
+                  : "Delete card"}
+              </button>
+            </div>
+          </div>
         </div>
 
-        {/* Footer — members legend */}
+        {/* Footer — collapsible members legend so tasks stay above the fold */}
         {members.length > 0 && (
-          <div className="border-t border-slate-100 px-4 py-3">
-            <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1">
-              <User size={10} aria-hidden="true" /> Workspace members
-            </p>
-            <div className="flex flex-wrap gap-2">
+          <details className="border-t border-slate-100 px-4 py-2.5 bg-slate-50/40">
+            <summary className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider cursor-pointer select-none flex items-center gap-1">
+              <User size={10} aria-hidden="true" /> Workspace members ({members.length})
+            </summary>
+            <div className="flex flex-wrap gap-2 pt-2">
               {members.map((m) => (
                 <div key={m.id} className="flex items-center gap-1.5">
                   <MemberAvatar user={m} size={20} />
@@ -1964,7 +2350,7 @@ function CardDetailPanelContent({
                 </div>
               ))}
             </div>
-          </div>
+          </details>
         )}
       </div>
     </>

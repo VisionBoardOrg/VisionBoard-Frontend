@@ -27,11 +27,12 @@ export default async function GoalPage({ params }: GoalPageProps) {
   const { id, goalId } = await params;
 
   // getSlimWorkspaceMembership is deduplicated with WorkspaceLayout via React.cache().
-  const [member, goal] = await Promise.all([
+  const [member, goal, rawMembers, workspaceDocs] = await Promise.all([
     getSlimWorkspaceMembership(id, session.user.id),
     prisma.goal.findUnique({
       where: { id: goalId },
       include: {
+        owner: { select: { id: true, name: true, image: true } },
         milestones: {
           include: { tasks: { orderBy: { order: "asc" } } },
           orderBy: { order: "asc" },
@@ -55,12 +56,29 @@ export default async function GoalPage({ params }: GoalPageProps) {
         },
       },
     }),
+    prisma.workspaceMember.findMany({
+      where: { workspaceId: id },
+      include: { user: { select: { id: true, name: true, email: true, image: true } } },
+      orderBy: { joinedAt: "asc" },
+    }),
+    prisma.document.findMany({
+      where: { workspaceId: id },
+      select: { id: true, title: true, linkedGoalId: true, author: { select: { name: true } } },
+      orderBy: { updatedAt: "desc" },
+      take: 100,
+    }),
   ]);
 
   if (!member) redirect("/dashboard");
   if (!goal || goal.workspaceId !== id) redirect(`/workspace/${id}/goals`);
 
   const canEdit = member.role === "admin" || member.role === "pm";
+  const members = rawMembers.map((m) => ({
+    id: m.user.id,
+    name: m.user.name,
+    email: m.user.email,
+    image: m.user.image,
+  }));
 
   return (
     <GoalDetail
@@ -68,6 +86,8 @@ export default async function GoalPage({ params }: GoalPageProps) {
       workspaceId={id}
       userId={session.user.id}
       canEdit={canEdit}
+      members={members}
+      availableDocs={workspaceDocs}
     />
   );
 }

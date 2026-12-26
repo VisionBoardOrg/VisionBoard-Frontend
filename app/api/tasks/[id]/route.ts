@@ -22,8 +22,11 @@ const patchSchema = z.object({
   assignees: z.array(assigneeSchema).max(MAX_TASK_ASSIGNEES).optional(),
   status: z.enum(["todo", "in_progress", "in_review", "blocked", "done"]).optional(),
   priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
-  title: z.string().min(1).optional(),
-  dueDate: z.string().or(z.date()).optional(),
+  title: z.string().min(1).max(300).optional(),
+  description: z.string().max(5000).nullable().optional(),
+  storyPoints: z.number().int().min(0).max(100).nullable().optional(),
+  milestoneId: z.string().min(1).optional(),
+  dueDate: z.string().or(z.date()).nullable().optional(),
   blockedReason: z.string().max(500).nullable().optional(),
 });
 
@@ -92,7 +95,18 @@ export async function PATCH(
 
   const updateData: Record<string, unknown> = { ...parsed.data };
   delete updateData.assignees;
-  if (parsed.data.dueDate) {
+  if (parsed.data.milestoneId && parsed.data.milestoneId !== task.milestoneId) {
+    const destMs = await prisma.milestone.findUnique({
+      where: { id: parsed.data.milestoneId },
+      select: { goal: { select: { workspaceId: true } } },
+    });
+    if (!destMs || destMs.goal.workspaceId !== workspaceId) {
+      return NextResponse.json({ error: "Target milestone not found in workspace" }, { status: 400 });
+    }
+  }
+  if (parsed.data.dueDate === null) {
+    updateData.dueDate = null;
+  } else if (parsed.data.dueDate) {
     const parsedDate = new Date(parsed.data.dueDate);
     if (!isNaN(parsedDate.getTime())) {
       updateData.dueDate = parsedDate;
@@ -114,7 +128,8 @@ export async function PATCH(
       workspaceId,
       taskTitle: updated.title,
       actorId: session.user.id,
-      actorName: session.user.name || "A team member",
+      actorName: session.user.name,
+      actorEmail: session.user.email,
       assignees: normalizedAssignees,
     });
   }
@@ -147,7 +162,7 @@ export async function PATCH(
     }).catch((err: unknown) => console.error("[tasks/[id] PATCH] Activity log failed:", err));
 
     // 3. Dispatch notifications
-    const userName = session.user.name || "A team member";
+    const userName = session.user.name?.trim() || session.user.email || "A teammate";
 
     if (parsed.data.status === "blocked" && task.status !== "blocked") {
       dispatchTaskBlockedNotification({

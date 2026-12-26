@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { sendVerificationEmail } from "@/lib/email-verification";
 import { checkRateLimit, checkRateLimitByKey } from "@/lib/rate-limit";
+import { getSafeCallbackUrl } from "@/lib/safe-redirect";
 
 export async function POST(request: NextRequest) {
   const session = await auth();
@@ -65,11 +66,18 @@ export async function POST(request: NextRequest) {
     }
 
     const { origin } = new URL(request.url);
+    const body = await request.json().catch(() => ({}));
+    const rawCallback =
+      (typeof body?.callbackUrl === "string" ? body.callbackUrl : null) ||
+      request.cookies.get("vb_pending_invite")?.value;
+    const safeCallback = getSafeCallbackUrl(rawCallback, "");
+
     const result = await sendVerificationEmail({
       userId: user.id,
       email: user.email,
       name: user.name,
       origin,
+      callbackUrl: safeCallback || undefined,
     });
 
     return NextResponse.json({

@@ -18,6 +18,7 @@ const patchSchema = z.object({
   targetDate: nullableIsoDateString.optional(),
   status: z.enum(["draft", "active", "completed", "cancelled"]).optional(),
   healthScore: z.number().int().min(0).max(100).optional(),
+  ownerId: z.string().nullable().optional(),
 });
 
 /**
@@ -103,12 +104,26 @@ export async function PATCH(
   if (!goal) return NextResponse.json({ error: "Not found" }, { status: 404 });
   if (!member) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
-  const { targetDate, keyResults, ...rest } = parsed.data;
+  const { targetDate, keyResults, ownerId, ...rest } = parsed.data;
+
+  if (ownerId) {
+    const ownerMember = await prisma.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId: goal.workspaceId, userId: ownerId } },
+      select: { userId: true },
+    });
+    if (!ownerMember) {
+      return NextResponse.json(
+        { error: "Goal owner must be a member of this workspace." },
+        { status: 400 }
+      );
+    }
+  }
 
   const updated = await prisma.goal.update({
     where: { id },
     data: {
       ...rest,
+      ...(ownerId !== undefined ? { ownerId } : {}),
       ...(keyResults !== undefined ? { keyResults: keyResults as never } : {}),
       ...(targetDate !== undefined ? { targetDate: targetDate ? new Date(targetDate) : null } : {}),
     },

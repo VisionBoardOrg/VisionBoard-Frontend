@@ -38,6 +38,7 @@ model User {
   documents       Document[]        @relation("DocumentAuthor")
   sessions        Session[]
   taskAssignments TaskAssignment[]
+  assignedTasks   TaskAssignment[]  @relation("TaskAssignedBy")
   ownedWorkspaces Workspace[]       @relation("WorkspaceOwner")
   invitationsSent WorkspaceInvite[] @relation("InvitationsSent")
   memberships     WorkspaceMember[]
@@ -96,6 +97,7 @@ model VerificationToken {
 model Workspace {
   id            String            @id @default(cuid())
   name          String
+  description   String?
   slug          String            @unique
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
@@ -217,17 +219,20 @@ model Task {
 /// `owner` = accountable (a task may have multiple co-owners);
 /// `contributor` = working participant.
 model TaskAssignment {
-  id        String           @id @default(cuid())
-  taskId    String
-  userId    String
-  role      TaskAssigneeRole @default(contributor)
-  createdAt DateTime         @default(now())
-  task      Task             @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id           String           @id @default(cuid())
+  taskId       String
+  userId       String
+  assignedById String?
+  role         TaskAssigneeRole @default(contributor)
+  createdAt    DateTime         @default(now())
+  task         Task             @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignedBy   User?            @relation("TaskAssignedBy", fields: [assignedById], references: [id], onDelete: SetNull)
 
   @@unique([taskId, userId])
   @@index([userId, role])
   @@index([taskId, role])
+  @@index([assignedById])
 }
 
 model Document {
@@ -565,10 +570,18 @@ model ApiKey {
   @@index([keyHash])
 }
 
+enum DigestFrequency {
+  instant
+  daily
+  weekly
+}
+
 model NotificationPreference {
-  id               String   @id @default(cuid())
-  userId           String   @unique
-  emailEnabled     Boolean  @default(true)
+  id               String          @id @default(cuid())
+  userId           String          @unique
+  emailEnabled     Boolean         @default(true)
+  inAppEnabled     Boolean         @default(true)
+  digestFrequency  DigestFrequency @default(instant)
   tasks            Boolean  @default(true)
   mentions         Boolean  @default(true)
   comments         Boolean  @default(true)

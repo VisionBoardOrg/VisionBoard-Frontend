@@ -51,6 +51,7 @@ function RegisterForm() {
           email: form.email,
           password: form.password,
           inviteToken: inviteToken || undefined,
+          callbackUrl: rawCallbackUrl ? callbackUrl : undefined,
         }),
       });
 

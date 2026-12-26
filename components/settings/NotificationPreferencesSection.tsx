@@ -15,7 +15,7 @@ import {
   Shield,
   RefreshCw,
 } from "lucide-react";
-import type { UserPreferencesDTO } from "@/lib/notification-preferences";
+import type { DigestFrequency, UserPreferencesDTO } from "@/lib/notification-preferences";
 
 export function NotificationPreferencesSection() {
   const [prefs, setPrefs] = useState<UserPreferencesDTO | null>(null);
@@ -178,16 +178,16 @@ export function NotificationPreferencesSection() {
   ];
 
   return (
-    <section className="bg-white rounded-2xl border border-border p-6">
+    <section id="notifications" className="bg-white rounded-2xl border border-border p-6 scroll-mt-20">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
         <div className="flex items-center gap-2.5">
           <div className="p-2 bg-blue-50 text-blue rounded-xl">
             <Mail size={18} aria-hidden="true" />
           </div>
           <div>
-            <h2 className="font-semibold text-ink text-base">Email Notifications</h2>
+            <h2 className="font-semibold text-ink text-base">Notification Preferences</h2>
             <p className="text-xs text-slate-500">
-              Control when VisionBoard sends email alerts to your inbox
+              Control in-app bell alerts, email delivery frequency, and notification categories
             </p>
           </div>
         </div>
@@ -214,30 +214,86 @@ export function NotificationPreferencesSection() {
         </div>
       )}
 
-      {/* Master Toggle */}
-      <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-5 flex items-center justify-between gap-4">
+      {/* In-App Notifications Master Toggle */}
+      <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-3 flex items-center justify-between gap-4">
         <div>
           <label
-            htmlFor="pref-switch-emailEnabled"
+            htmlFor="pref-switch-inAppEnabled"
             className="text-sm font-semibold text-slate-900 block cursor-pointer"
           >
-            Enable Email Notifications
+            Enable In-App Notifications
           </label>
-          <span id="pref-desc-emailEnabled" className="text-xs text-slate-500 block mt-0.5">
-            Master switch to pause or resume all outgoing emails for your account
+          <span id="pref-desc-inAppEnabled" className="text-xs text-slate-500 block mt-0.5">
+            Show real-time alerts and unread badges in the top notification bell
           </span>
         </div>
 
         <input
-          id="pref-switch-emailEnabled"
+          id="pref-switch-inAppEnabled"
           type="checkbox"
           role="switch"
           {...({ switch: "" } as React.InputHTMLAttributes<HTMLInputElement>)}
-          aria-describedby="pref-desc-emailEnabled"
+          aria-describedby="pref-desc-inAppEnabled"
           className="native-switch"
-          checked={prefs.emailEnabled}
-          onChange={(e) => updatePreference("emailEnabled", e.target.checked)}
+          checked={prefs.inAppEnabled ?? true}
+          onChange={(e) => updatePreference("inAppEnabled", e.target.checked)}
         />
+      </div>
+
+      {/* Email Master Toggle + Digest Frequency */}
+      <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-5 space-y-3">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <label
+              htmlFor="pref-switch-emailEnabled"
+              className="text-sm font-semibold text-slate-900 block cursor-pointer"
+            >
+              Enable Email Notifications
+            </label>
+            <span id="pref-desc-emailEnabled" className="text-xs text-slate-500 block mt-0.5">
+              Master switch to pause or resume all outgoing emails for your account
+            </span>
+          </div>
+
+          <input
+            id="pref-switch-emailEnabled"
+            type="checkbox"
+            role="switch"
+            {...({ switch: "" } as React.InputHTMLAttributes<HTMLInputElement>)}
+            aria-describedby="pref-desc-emailEnabled"
+            className="native-switch"
+            checked={prefs.emailEnabled}
+            onChange={(e) => updatePreference("emailEnabled", e.target.checked)}
+          />
+        </div>
+
+        <div className="pt-3 border-t border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <label
+              htmlFor="pref-digest-frequency"
+              className="text-xs font-semibold text-slate-800 block"
+            >
+              Email Delivery Cadence
+            </label>
+            <span className="text-[11px] text-slate-500">
+              Choose instant alerts or bundled email summaries
+            </span>
+          </div>
+
+          <select
+            id="pref-digest-frequency"
+            disabled={!prefs.emailEnabled}
+            value={prefs.digestFrequency ?? "instant"}
+            onChange={(e) =>
+              updatePreference("digestFrequency", e.target.value as DigestFrequency)
+            }
+            className="text-xs font-semibold bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-slate-800 focus:outline-none focus:border-blue cursor-pointer disabled:opacity-50"
+          >
+            <option value="instant">Instant (as events happen)</option>
+            <option value="daily">Daily digest</option>
+            <option value="weekly">Weekly summary</option>
+          </select>
+        </div>
       </div>
 
       {/* Category Grid */}

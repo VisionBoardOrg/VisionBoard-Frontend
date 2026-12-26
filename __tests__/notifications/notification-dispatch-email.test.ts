@@ -85,6 +85,8 @@ describe("createNotification and email dispatch integration", () => {
         id: "pref_1",
         userId: "user_recipient",
         emailEnabled: true,
+        inAppEnabled: true,
+        digestFrequency: "instant",
         tasks: true,
         mentions: true,
         comments: true,

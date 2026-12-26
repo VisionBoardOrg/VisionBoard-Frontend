@@ -8,11 +8,19 @@ import { useModalA11y } from "@/hooks/useModalA11y";
 
 interface NLCommandBarProps {
   workspaceId: string;
+  sampleGoalTitle?: string;
+  sampleMilestoneTitle?: string;
   onClose: () => void;
   onAction: (action: AIBoardAction) => void | Promise<void>;
 }
 
-export function NLCommandBar({ workspaceId, onClose, onAction }: NLCommandBarProps) {
+export function NLCommandBar({
+  workspaceId,
+  sampleGoalTitle,
+  sampleMilestoneTitle,
+  onClose,
+  onAction,
+}: NLCommandBarProps) {
   const [command, setCommand] = useState("");
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -112,10 +120,13 @@ export function NLCommandBar({ workspaceId, onClose, onAction }: NLCommandBarPro
     }
   }
 
+  const goalHint = sampleGoalTitle ? `"${sampleGoalTitle}"` : "our top goal";
+  const milestoneHint = sampleMilestoneTitle ? `"${sampleMilestoneTitle}"` : "the current milestone";
+
   const EXAMPLES = [
-    "Mark the onboarding goal as active",
-    "Move the auth milestone to completed",
-    "Create a task to write release notes",
+    `Mark ${goalHint} as active`,
+    `Move ${milestoneHint} to in progress`,
+    `Create a high-priority task under ${milestoneHint}`,
   ];
 
   /** Human-readable label for a raw change key (e.g. "dueDate" → "Due date") */
@@ -186,17 +197,21 @@ export function NLCommandBar({ workspaceId, onClose, onAction }: NLCommandBarPro
 
           {/* Input */}
           <form onSubmit={handleSubmit} className="p-4">
+            <label htmlFor="nl-board-command-input" className="sr-only">
+              Describe the board change you want to make
+            </label>
             <input
+              id="nl-board-command-input"
               ref={inputRef}
               value={command}
               onChange={(e) => setCommand(e.target.value)}
               disabled={loading || applying}
-              placeholder='e.g. "Move the auth milestone to completed"'
-              className="w-full text-sm text-ink placeholder:text-muted focus:outline-none disabled:opacity-60"
+              placeholder={`e.g. Move ${milestoneHint} to completed`}
+              className="w-full rounded-xl border border-border bg-offwhite/50 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted focus:border-blue focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue/25 disabled:opacity-60"
             />
             <div className="flex flex-wrap justify-between items-center gap-2 mt-3">
               <span className="text-xs text-muted">
-                AI will show a preview — you confirm before anything changes
+                AI previews proposed changes first — nothing updates until you confirm
               </span>
               <div className="flex items-center gap-2">
                 {loading && (
@@ -218,7 +233,7 @@ export function NLCommandBar({ workspaceId, onClose, onAction }: NLCommandBarPro
                   ) : (
                     <Zap size={12} aria-hidden="true" />
                   )}
-                  {loading ? "Parsing…" : "Parse intent"}
+                  {loading ? "Preparing preview…" : "Preview changes"}
                 </button>
               </div>
             </div>
@@ -235,7 +250,7 @@ export function NLCommandBar({ workspaceId, onClose, onAction }: NLCommandBarPro
                     {upgradePrompt}
                   </span>
                   <Link
-                    href="/settings/billing"
+                    href={`/workspace/${workspaceId}/settings`}
                     onClick={onClose}
                     className="text-blue font-semibold hover:underline shrink-0"
                   >

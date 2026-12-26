@@ -113,6 +113,8 @@ export function ApiKeysSection() {
   const [error, setError] = useState<string | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<string | null>(null);
   const [isRevoking, setIsRevoking] = useState(false);
+  const [hideRevoked, setHideRevoked] = useState(false);
+  const [deletingKeyId, setDeletingKeyId] = useState<string | null>(null);
 
   const loadKeys = useCallback(async () => {
     setIsLoading(true);
@@ -210,7 +212,14 @@ export function ApiKeysSection() {
         setError(data.error ?? "Failed to revoke key.");
         return;
       }
-      setKeys((prev) => prev.filter((k) => k.id !== revokeTarget));
+      const data = await res.json().catch(() => ({}));
+      setKeys((prev) =>
+        prev.map((k) =>
+          k.id === revokeTarget
+            ? { ...k, revokedAt: data.revokedAt ?? new Date().toISOString() }
+            : k
+        )
+      );
       setRevokeTarget(null);
     } catch {
       setError("Network error. Please try again.");
@@ -218,6 +227,30 @@ export function ApiKeysSection() {
       setIsRevoking(false);
     }
   }
+
+  async function handlePermanentDelete(id: string) {
+    if (deletingKeyId) return;
+    setDeletingKeyId(id);
+    setError(null);
+    try {
+      const res = await fetch(`/api/user/api-keys/${id}?permanent=1`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error ?? "Failed to remove revoked key.");
+        return;
+      }
+      setKeys((prev) => prev.filter((k) => k.id !== id));
+    } catch {
+      setError("Network error removing key.");
+    } finally {
+      setDeletingKeyId(null);
+    }
+  }
+
+  const revokedCount = keys.filter((k) => k.revokedAt != null).length;
+  const visibleKeys = hideRevoked ? keys.filter((k) => k.revokedAt == null) : keys;
 
   // ── Render ────────────────────────────────────────────────────────────────
 
@@ -240,9 +273,35 @@ export function ApiKeysSection() {
         </button>
       </div>
 
-      <p className="text-xs text-muted mb-5">
-        Use API keys to connect AI agents and external tools to your VisionBoard workspace.
+      <p className="text-xs text-muted mb-3">
+        Use API keys to connect AI agents and external MCP tools (Cursor, Claude, Codex, custom scripts) to your VisionBoard workspaces.
       </p>
+
+      <div className="mb-5 rounded-xl bg-offwhite border border-border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate">
+        <span>
+          MCP Discovery:{" "}
+          <a
+            href="/.well-known/mcp.json"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-mono text-blue hover:underline"
+          >
+            /.well-known/mcp.json
+          </a>{" "}
+          · Header: <code className="font-mono text-ink">Authorization: Bearer vsn_live_…</code>
+        </span>
+
+        {revokedCount > 0 && (
+          <button
+            type="button"
+            aria-pressed={hideRevoked}
+            onClick={() => setHideRevoked((v) => !v)}
+            className="font-semibold text-blue hover:underline cursor-pointer"
+          >
+            {hideRevoked ? `Show revoked (${revokedCount})` : `Hide revoked (${revokedCount})`}
+          </button>
+        )}
+      </div>
 
       {/* ── Action error banner ── */}
       {error && !showCreateModal && (
@@ -293,8 +352,10 @@ export function ApiKeysSection() {
         </div>
       ) : (
         <div className="space-y-3">
-          {keys.map((key) => {
+          {visibleKeys.map((key) => {
             const isRevoked = key.revokedAt != null;
+            const isExpired =
+              !isRevoked && Boolean(key.expiresAt && new Date(key.expiresAt).getTime() < Date.now());
             const isTargeted = revokeTarget === key.id;
 
             return (
@@ -313,9 +374,17 @@ export function ApiKeysSection() {
                         <h3 className="text-sm font-semibold text-ink tracking-tight">
                           {key.name}
                         </h3>
-                        {isRevoked && (
+                        {isRevoked ? (
                           <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-red-100 text-red-600 border border-red-200">
                             Revoked
+                          </span>
+                        ) : isExpired ? (
+                          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 border border-amber-200">
+                            Expired
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            Scope: Workspace &amp; MCP
                           </span>
                         )}
                       </div>
@@ -343,10 +412,33 @@ export function ApiKeysSection() {
                             </span>
                           </span>
                         </span>
+                        {key.expiresAt && (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span>
+                              {isExpired ? "Expired" : "Expires"} {formatDate(key.expiresAt)}
+                            </span>
+                          </span>
+                        )}
                       </div>
                     </div>
 
-                    {!isRevoked && (
+                    {isRevoked ? (
+                      <div className="shrink-0 sm:pt-0.5">
+                        <button
+                          type="button"
+                          disabled={deletingKeyId === key.id}
+                          onClick={() => void handlePermanentDelete(key.id)}
+                          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-muted hover:text-danger hover:bg-red-50 rounded-xl border border-slate-200 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {deletingKeyId === key.id ? (
+                            <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Trash2 size={12} aria-hidden="true" />
+                          )}
+                          Delete
+                        </button>
+                      </div>
+                    ) : (
                       <div className="shrink-0 sm:pt-0.5">
                         {isTargeted ? (
                           <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
@@ -408,7 +500,7 @@ export function ApiKeysSection() {
           <div className="flex items-center justify-between px-6 py-4 border-b border-border">
             <div className="flex items-center gap-2">
               <Key size={16} className="text-blue" aria-hidden="true" />
-              <h1 id="create-api-key-title" className="font-bold text-ink text-base">Generate API Key</h1>
+              <h2 id="create-api-key-title" className="font-bold text-ink text-base">Generate API Key</h2>
             </div>
             <button
               type="button"
@@ -481,7 +573,7 @@ export function ApiKeysSection() {
           <div className="flex items-center justify-between px-6 py-4 border-b border-border">
             <div className="flex items-center gap-2">
               <Eye size={16} className="text-blue" aria-hidden="true" />
-              <h1 id="reveal-api-key-title" className="font-bold text-ink text-base">Your New API Key</h1>
+              <h2 id="reveal-api-key-title" className="font-bold text-ink text-base">Your New API Key</h2>
             </div>
               <button
                 type="button"

@@ -9,7 +9,7 @@
  * - Baseline variance & schedule drift calculation
  */
 
-export type TimeScale = "day" | "week" | "month";
+export type TimeScale = "day" | "week" | "month" | "quarter" | "year";
 
 export interface GanttMilestone {
   id: string;
@@ -75,6 +75,10 @@ export function getScaleColumnWidth(scale: TimeScale): number {
       return 112; // px per 7-day week (16px per day)
     case "month":
       return 160; // px per month (~5.3px per day)
+    case "quarter":
+      return 180; // px per quarter (~2px per day)
+    case "year":
+      return 260; // px per year (~0.71px per day)
   }
 }
 
@@ -86,6 +90,10 @@ export function getPixelsPerDay(scale: TimeScale): number {
       return 112 / 7;
     case "month":
       return 160 / 30;
+    case "quarter":
+      return 180 / 91.25;
+    case "year":
+      return 260 / 365.25;
   }
 }
 
@@ -248,6 +256,14 @@ export function getTimelineBounds(
     const startOffset = (rawMin.getDay() + 6) % 7;
     timelineStart = addDays(rawMin, -startOffset - 14);
     timelineEnd = addDays(rawMax, 28);
+  } else if (scale === "quarter") {
+    const startQMonth = Math.floor(rawMin.getMonth() / 3) * 3;
+    const endQMonth = Math.floor(rawMax.getMonth() / 3) * 3;
+    timelineStart = new Date(rawMin.getFullYear(), startQMonth - 3, 1);
+    timelineEnd = new Date(rawMax.getFullYear(), endQMonth + 6, 0);
+  } else if (scale === "year") {
+    timelineStart = new Date(rawMin.getFullYear() - 1, 0, 1);
+    timelineEnd = new Date(rawMax.getFullYear() + 2, 0, 0);
   } else {
     // Month scale: start on 1st of month before, end on last of month 3 months after
     timelineStart = new Date(rawMin.getFullYear(), rawMin.getMonth() - 1, 1);
@@ -467,6 +483,91 @@ export function generateTimeHeaders(
         isToday,
       });
       curWeek = nextWeek;
+    }
+  } else if (scale === "quarter") {
+    // Top headers: Years; Sub headers: Quarters (Q1..Q4)
+    let curYear = new Date(timelineStart.getFullYear(), 0, 1);
+    while (curYear <= timelineEnd) {
+      const nextYear = new Date(curYear.getFullYear() + 1, 0, 1);
+      const yStart = curYear < timelineStart ? timelineStart : curYear;
+      const yEnd = nextYear > timelineEnd ? timelineEnd : nextYear;
+      const daysInBlock = Math.max(1, diffDays(yEnd, yStart));
+      topHeaders.push({
+        id: `y-${curYear.getFullYear()}`,
+        label: curYear.getFullYear().toString(),
+        startDate: yStart,
+        endDate: yEnd,
+        left: diffDays(yStart, timelineStart) * pxPerDay,
+        width: daysInBlock * pxPerDay,
+      });
+      curYear = nextYear;
+    }
+
+    const qRanges = ["Jan–Mar", "Apr–Jun", "Jul–Sep", "Oct–Dec"];
+    let curQ = new Date(
+      timelineStart.getFullYear(),
+      Math.floor(timelineStart.getMonth() / 3) * 3,
+      1
+    );
+    while (curQ <= timelineEnd) {
+      const nextQ = new Date(curQ.getFullYear(), curQ.getMonth() + 3, 1);
+      const qStart = curQ < timelineStart ? timelineStart : curQ;
+      const qEnd = nextQ > timelineEnd ? timelineEnd : nextQ;
+      const qIdx = Math.floor(curQ.getMonth() / 3);
+      const isToday = today >= qStart && today < qEnd;
+      subHeaders.push({
+        id: `q-${curQ.getFullYear()}-${qIdx + 1}`,
+        label: `Q${qIdx + 1} ${curQ.getFullYear()}`,
+        subLabel: qRanges[qIdx],
+        startDate: qStart,
+        endDate: qEnd,
+        left: diffDays(qStart, timelineStart) * pxPerDay,
+        width: Math.max(1, diffDays(qEnd, qStart)) * pxPerDay,
+        isToday,
+      });
+      curQ = nextQ;
+    }
+  } else if (scale === "year") {
+    // Top headers: Years; Sub headers: H1 / H2 half-years
+    let curYear = new Date(timelineStart.getFullYear(), 0, 1);
+    while (curYear <= timelineEnd) {
+      const nextYear = new Date(curYear.getFullYear() + 1, 0, 1);
+      const yStart = curYear < timelineStart ? timelineStart : curYear;
+      const yEnd = nextYear > timelineEnd ? timelineEnd : nextYear;
+      const daysInBlock = Math.max(1, diffDays(yEnd, yStart));
+      topHeaders.push({
+        id: `y-${curYear.getFullYear()}`,
+        label: curYear.getFullYear().toString(),
+        startDate: yStart,
+        endDate: yEnd,
+        left: diffDays(yStart, timelineStart) * pxPerDay,
+        width: daysInBlock * pxPerDay,
+      });
+      curYear = nextYear;
+    }
+
+    let curHalf = new Date(
+      timelineStart.getFullYear(),
+      timelineStart.getMonth() < 6 ? 0 : 6,
+      1
+    );
+    while (curHalf <= timelineEnd) {
+      const nextHalf = new Date(curHalf.getFullYear(), curHalf.getMonth() + 6, 1);
+      const hStart = curHalf < timelineStart ? timelineStart : curHalf;
+      const hEnd = nextHalf > timelineEnd ? timelineEnd : nextHalf;
+      const halfNum = curHalf.getMonth() < 6 ? 1 : 2;
+      const isToday = today >= hStart && today < hEnd;
+      subHeaders.push({
+        id: `h-${curHalf.getFullYear()}-${halfNum}`,
+        label: `H${halfNum} ${curHalf.getFullYear()}`,
+        subLabel: halfNum === 1 ? "Jan–Jun" : "Jul–Dec",
+        startDate: hStart,
+        endDate: hEnd,
+        left: diffDays(hStart, timelineStart) * pxPerDay,
+        width: Math.max(1, diffDays(hEnd, hStart)) * pxPerDay,
+        isToday,
+      });
+      curHalf = nextHalf;
     }
   } else {
     // Month scale

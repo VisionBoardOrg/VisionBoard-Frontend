@@ -117,13 +117,19 @@ export async function proxy(request: NextRequest) {
       // SECURITY (MEDIUM-2): Validate callbackUrl before embedding in the redirect.
       // getSafeCallbackUrl rejects absolute URLs, protocol-relative URLs, and
       // backslash-based paths that could be used for open-redirect phishing.
-      const safeCallback = getSafeCallbackUrl(pathname, "/dashboard");
+      const requestedPath = `${pathname}${request.nextUrl.search}`;
+      const safeCallback = getSafeCallbackUrl(requestedPath, "/dashboard");
       loginUrl.searchParams.set("callbackUrl", safeCallback);
       return NextResponse.redirect(loginUrl);
     }
 
     if (isAuthRoute && session) {
-      const dest = "/dashboard";
+      const rawCallback =
+        request.nextUrl.searchParams.get("callbackUrl") ||
+        request.cookies.get("vb_pending_invite")?.value;
+      const candidate = getSafeCallbackUrl(rawCallback, "/dashboard");
+      const isAuthLoop = AUTH_ROUTES.some((p) => candidate.startsWith(p));
+      const dest = isAuthLoop ? "/dashboard" : candidate;
       return NextResponse.redirect(new URL(dest, request.url));
     }
 
@@ -143,6 +149,7 @@ export async function proxy(request: NextRequest) {
   response.headers.set("X-Frame-Options", "DENY");
   response.headers.set("X-Content-Type-Options", "nosniff");
   response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  response.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   response.headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
   response.headers.set("Origin-Agent-Cluster", "?1");
   response.headers.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");

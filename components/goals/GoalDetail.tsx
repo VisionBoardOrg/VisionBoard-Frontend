@@ -20,8 +20,12 @@ import {
   LayoutGrid,
   Loader2,
   Pencil,
+  User,
+  Link2,
+  MoreHorizontal,
 } from "lucide-react";
 import Link from "next/link";
+import Image from "next/image";
 import { MentionInput, renderMentionedBody } from "@/components/ui/MentionInput";
 import { useConfirm } from "@/context/ConfirmContext";
 import { useToast } from "@/context/ToastContext";
@@ -58,6 +62,8 @@ interface GoalDetailProps {
     status: string;
     healthScore: number;
     targetDate: Date | string | null;
+    ownerId?: string | null;
+    owner?: { id: string; name: string | null; image: string | null } | null;
     keyResults: unknown;
     milestones: {
       id: string;
@@ -90,6 +96,24 @@ interface GoalDetailProps {
   workspaceId: string;
   userId: string;
   canEdit?: boolean;
+  members?: { id: string; name: string | null; email: string; image: string | null }[];
+  availableDocs?: { id: string; title: string; linkedGoalId: string | null; author?: { name: string | null } | null }[];
+}
+
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function formatCommentTimestamp(raw: Date | string): string {
+  const d = new Date(raw);
+  if (isNaN(d.getTime())) return "";
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${SHORT_MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()} · ${hh}:${mm} UTC`;
+}
+
+function formatStandardDate(raw: Date | string): string {
+  const d = new Date(raw);
+  if (isNaN(d.getTime())) return "";
+  return `${SHORT_MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
 }
 
 const STATUS_ICON: Record<string, React.ReactNode> = {
@@ -108,7 +132,14 @@ function formatDateInput(val: Date | string | null | undefined): string {
   return formatPlainDateInput(val);
 }
 
-export function GoalDetail({ goal, workspaceId, userId, canEdit = true }: GoalDetailProps) {
+export function GoalDetail({
+  goal,
+  workspaceId,
+  userId,
+  canEdit = true,
+  members = [],
+  availableDocs = [],
+}: GoalDetailProps) {
   const router = useRouter();
   const { confirm: confirmDialog } = useConfirm();
   const { toast } = useToast();
@@ -136,10 +167,22 @@ export function GoalDetail({ goal, workspaceId, userId, canEdit = true }: GoalDe
   const [goalObjective, setGoalObjective] = useState(goal.objective);
   const [goalStatus, setGoalStatus] = useState(goal.status);
   const [goalTargetDate, setGoalTargetDate] = useState(formatDateInput(goal.targetDate));
+  const [goalOwnerId, setGoalOwnerId] = useState<string>(goal.ownerId ?? "");
   const [editingGoalField, setEditingGoalField] = useState<"title" | "objective" | null>(null);
   const [goalSaving, setGoalSaving] = useState(false);
   const [goalSaveError, setGoalSaveError] = useState("");
   const [deletingGoal, setDeletingGoal] = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+
+  // Connected docs & inline milestone tasks state
+  const [linkedDocs, setLinkedDocs] = useState(goal.documents);
+  const [showLinkDocPicker, setShowLinkDocPicker] = useState(false);
+  const [selectedExistingDocId, setSelectedExistingDocId] = useState("");
+  const [linkingDoc, setLinkingDoc] = useState(false);
+  const [expandedMilestoneTasks, setExpandedMilestoneTasks] = useState<Record<string, boolean>>({});
+  const [addingTaskForMsId, setAddingTaskForMsId] = useState<string | null>(null);
+  const [inlineTaskTitle, setInlineTaskTitle] = useState("");
+  const [inlineTaskSubmitting, setInlineTaskSubmitting] = useState(false);
 
   // Key Results CRUD state
   const [keyResults, setKeyResults] = useState<KeyResult[]>(() =>
@@ -228,6 +271,82 @@ export function GoalDetail({ goal, workspaceId, userId, canEdit = true }: GoalDe
     } catch {
       setGoalTargetDate(prev);
       setGoalSaveError("Network error while updating target date.");
+    }
+  }
+
+  async function handleOwnerChange(nextOwnerId: string) {
+    if (!canEdit || nextOwnerId === goalOwnerId) return;
+    const prev = goalOwnerId;
+    setGoalOwnerId(nextOwnerId);
+    setGoalSaveError("");
+    try {
+      const res = await fetch(`/api/goals/${goal.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ownerId: nextOwnerId || null }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setGoalOwnerId(prev);
+        setGoalSaveError(data.error ?? "Failed to update goal owner.");
+      } else {
+        toast({ type: "success", title: "Goal owner updated" });
+      }
+    } catch {
+      setGoalOwnerId(prev);
+      setGoalSaveError("Network error while updating goal owner.");
+    }
+  }
+
+  async function handleLinkExistingDoc() {
+    if (!selectedExistingDocId || linkingDoc) return;
+    setLinkingDoc(true);
+    try {
+      const res = await fetch(`/api/documents/${selectedExistingDocId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ linkedGoalId: goal.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast({ type: "error", title: "Could not link doc", description: data.error ?? "Please try again." });
+        return;
+      }
+      const docMeta = availableDocs.find((d) => d.id === selectedExistingDocId);
+      setLinkedDocs((prev) => [
+        ...prev,
+        {
+          id: selectedExistingDocId,
+          title: data.document?.title ?? docMeta?.title ?? "Document",
+          author: data.document?.author ?? docMeta?.author ?? null,
+          updatedAt: new Date().toISOString(),
+        },
+      ]);
+      setSelectedExistingDocId("");
+      setShowLinkDocPicker(false);
+      toast({ type: "success", title: "Document linked to goal" });
+      router.refresh();
+    } catch {
+      toast({ type: "error", title: "Network error", description: "Could not link document." });
+    } finally {
+      setLinkingDoc(false);
+    }
+  }
+
+  async function handleUnlinkDoc(docId: string) {
+    try {
+      const res = await fetch(`/api/documents/${docId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ linkedGoalId: null }),
+      });
+      if (res.ok) {
+        setLinkedDocs((prev) => prev.filter((d) => d.id !== docId));
+        toast({ type: "success", title: "Document unlinked" });
+        router.refresh();
+      }
+    } catch {
+      toast({ type: "error", title: "Could not unlink document" });
     }
   }
 
@@ -669,15 +788,33 @@ export function GoalDetail({ goal, workspaceId, userId, canEdit = true }: GoalDe
             <LayoutGrid size={13} aria-hidden="true" /> Board
           </Link>
           {canEdit && (
-            <button
-              type="button"
-              onClick={handleDeleteGoal}
-              disabled={deletingGoal}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-danger hover:bg-red-50 bg-white border border-border rounded-xl px-3 py-1.5 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <Trash2 size={13} aria-hidden="true" />
-              {deletingGoal ? "Deleting…" : "Delete Goal"}
-            </button>
+            <div className="relative ml-2">
+              <button
+                type="button"
+                aria-label="More goal actions"
+                aria-expanded={showMoreMenu}
+                onClick={() => setShowMoreMenu((v) => !v)}
+                className="inline-flex items-center justify-center bg-white border border-border rounded-xl p-1.5 text-slate hover:text-ink hover:bg-offwhite transition-colors cursor-pointer"
+              >
+                <MoreHorizontal size={15} aria-hidden="true" />
+              </button>
+              {showMoreMenu && (
+                <div className="absolute right-0 mt-1.5 w-44 rounded-xl border border-border bg-white py-1 shadow-lg z-20">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      void handleDeleteGoal();
+                    }}
+                    disabled={deletingGoal}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-danger hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 size={13} aria-hidden="true" />
+                    {deletingGoal ? "Deleting…" : "Delete Goal"}
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -725,11 +862,11 @@ export function GoalDetail({ goal, workspaceId, userId, canEdit = true }: GoalDe
               )}
 
               {canEdit ? (
-                <label className="inline-flex items-center gap-1.5 text-xs text-slate bg-offwhite border border-border rounded-lg px-2 py-0.5">
-                  <Calendar size={12} className="text-muted" aria-hidden="true" />
-                  <span className="sr-only">Target date</span>
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate bg-offwhite border border-border rounded-lg px-2.5 py-0.5">
+                  <span className="text-[11px] font-medium text-muted">Target:</span>
                   <input
                     type="date"
+                    aria-label="Target date"
                     value={goalTargetDate}
                     onChange={(e) => void handleTargetDateChange(e.target.value)}
                     className="bg-transparent text-xs text-ink focus:outline-none cursor-pointer"
@@ -738,10 +875,36 @@ export function GoalDetail({ goal, workspaceId, userId, canEdit = true }: GoalDe
               ) : (
                 goalTargetDate && (
                   <span className="text-xs text-muted">
-                    Due {new Date(goalTargetDate).toLocaleDateString()}
+                    Due {formatStandardDate(goalTargetDate)}
                   </span>
                 )
               )}
+
+              {/* Goal Owner selector */}
+              {canEdit && members.length > 0 ? (
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate bg-offwhite border border-border rounded-lg px-2.5 py-0.5">
+                  <User size={11} className="text-muted" aria-hidden="true" />
+                  <span className="sr-only">Goal owner</span>
+                  <select
+                    aria-label="Goal owner"
+                    value={goalOwnerId}
+                    onChange={(e) => void handleOwnerChange(e.target.value)}
+                    className="bg-transparent text-xs text-ink focus:outline-none cursor-pointer max-w-[150px]"
+                  >
+                    <option value="">Unassigned owner</option>
+                    {members.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        Owner: {m.name || m.email}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : goal.owner?.name ? (
+                <span className="inline-flex items-center gap-1 text-xs text-muted bg-offwhite border border-border rounded-lg px-2 py-0.5">
+                  <User size={11} aria-hidden="true" />
+                  Owner: {goal.owner.name}
+                </span>
+              ) : null}
             </div>
 
             {goalSaveError && !editingGoalField && (
@@ -832,7 +995,7 @@ export function GoalDetail({ goal, workspaceId, userId, canEdit = true }: GoalDe
                   title="Click to edit title"
                 >
                   {goalTitle}
-                  <span className="ml-2 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity text-xs text-muted font-normal">
+                  <span aria-hidden="true" className="ml-2 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity text-xs text-muted font-normal">
                     ✎
                   </span>
                 </button>
@@ -916,7 +1079,7 @@ export function GoalDetail({ goal, workspaceId, userId, canEdit = true }: GoalDe
                   title="Click to edit objective"
                 >
                   {goalObjective}
-                  <span className="ml-2 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity text-xs text-muted">
+                  <span aria-hidden="true" className="ml-2 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity text-xs text-muted">
                     ✎
                   </span>
                 </button>
@@ -1477,7 +1640,7 @@ export function GoalDetail({ goal, workspaceId, userId, canEdit = true }: GoalDe
                       title="Click to edit"
                     >
                       {ms.title}
-                      <span className="ml-1.5 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity text-xs text-muted font-normal">
+                      <span aria-hidden="true" className="ml-1.5 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity text-xs text-muted font-normal">
                         ✎
                       </span>
                     </button>
@@ -1489,7 +1652,7 @@ export function GoalDetail({ goal, workspaceId, userId, canEdit = true }: GoalDe
                     <div className="flex items-center gap-2 ml-auto shrink-0">
                       {ms.targetDate && (
                         <span className="text-xs text-muted">
-                          {new Date(ms.targetDate).toLocaleDateString()}
+                          {formatStandardDate(ms.targetDate)}
                         </span>
                       )}
                       <Link
@@ -1579,7 +1742,7 @@ export function GoalDetail({ goal, workspaceId, userId, canEdit = true }: GoalDe
                     {ms.description ? (
                       <span className="text-xs text-slate group-hover:text-ink transition-colors">
                         {ms.description}{" "}
-                        <span className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity text-muted">
+                        <span aria-hidden="true" className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity text-muted">
                           ✎
                         </span>
                       </span>
@@ -1593,9 +1756,9 @@ export function GoalDetail({ goal, workspaceId, userId, canEdit = true }: GoalDe
                   ms.description && <p className="text-xs text-slate mb-2">{ms.description}</p>
                 )}
 
-                {/* Clickable Linked Task Chips — keep full title in DOM and expand on hover/focus-visible */}
-                <div className="flex flex-wrap gap-1.5">
-                  {(ms.tasks ?? []).slice(0, 5).map((t) => (
+                {/* Clickable Linked Task Chips + inline expand + inline Add Task */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(expandedMilestoneTasks[ms.id] ? (ms.tasks ?? []) : (ms.tasks ?? []).slice(0, 5)).map((t) => (
                     <Link
                       key={t.id}
                       href={`/workspace/${workspaceId}/tasks?taskId=${t.id}`}
@@ -1611,14 +1774,122 @@ export function GoalDetail({ goal, workspaceId, userId, canEdit = true }: GoalDe
                     </Link>
                   ))}
                   {(ms.tasks ?? []).length > 5 && (
-                    <Link
-                      href={`/workspace/${workspaceId}/tasks`}
-                      className="text-[10px] text-muted hover:text-blue"
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedMilestoneTasks((prev) => ({
+                            ...prev,
+                            [ms.id]: !prev[ms.id],
+                          }))
+                        }
+                        className="text-[10px] font-medium text-blue hover:underline cursor-pointer"
+                      >
+                        {expandedMilestoneTasks[ms.id]
+                          ? "Show less"
+                          : `+${(ms.tasks ?? []).length - 5} more`}
+                      </button>
+                      <Link
+                        href={`/workspace/${workspaceId}/tasks?milestoneId=${ms.id}`}
+                        className="text-[10px] text-muted hover:text-blue"
+                      >
+                        (Filter in Tasks →)
+                      </Link>
+                    </>
+                  )}
+                  {canEdit && addingTaskForMsId !== ms.id && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingTaskForMsId(ms.id);
+                        setInlineTaskTitle("");
+                      }}
+                      className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-blue bg-blue-faint/70 hover:bg-blue-faint border border-blue-light px-2 py-0.5 rounded-full transition-colors cursor-pointer"
                     >
-                      +{(ms.tasks ?? []).length - 5} more
-                    </Link>
+                      <Plus size={10} aria-hidden="true" /> Add task
+                    </button>
                   )}
                 </div>
+
+                {canEdit && addingTaskForMsId === ms.id && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const title = inlineTaskTitle.trim();
+                      if (!title || inlineTaskSubmitting) return;
+                      setInlineTaskSubmitting(true);
+                      try {
+                        const res = await fetch("/api/tasks", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            milestoneId: ms.id,
+                            title,
+                            priority: "medium",
+                            assignees: [{ userId, role: "owner" }],
+                          }),
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok) {
+                          toast({ type: "error", title: "Could not add task", description: data.error ?? "Please try again." });
+                          return;
+                        }
+                        setMilestones((prev) =>
+                          prev.map((m) =>
+                            m.id === ms.id
+                              ? {
+                                  ...m,
+                                  tasks: [
+                                    ...(m.tasks ?? []),
+                                    {
+                                      id: data.task.id,
+                                      title: data.task.title,
+                                      status: data.task.status ?? "todo",
+                                      priority: data.task.priority ?? "medium",
+                                      storyPoints: null,
+                                    },
+                                  ],
+                                }
+                              : m
+                          )
+                        );
+                        setInlineTaskTitle("");
+                        setAddingTaskForMsId(null);
+                        toast({ type: "success", title: "Task added" });
+                        router.refresh();
+                      } catch {
+                        toast({ type: "error", title: "Network error", description: "Could not create task." });
+                      } finally {
+                        setInlineTaskSubmitting(false);
+                      }
+                    }}
+                    className="mt-2.5 flex items-center gap-2"
+                  >
+                    <input
+                      type="text"
+                      autoFocus
+                      value={inlineTaskTitle}
+                      onChange={(e) => setInlineTaskTitle(e.target.value)}
+                      placeholder="New task title…"
+                      aria-label={`New task for ${ms.title}`}
+                      className="flex-1 rounded-lg border border-border bg-white px-2.5 py-1 text-xs text-ink focus:border-blue focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={inlineTaskSubmitting || !inlineTaskTitle.trim()}
+                      className="rounded-lg bg-blue px-2.5 py-1 text-xs font-semibold text-white hover:bg-blue-mid disabled:opacity-50 cursor-pointer"
+                    >
+                      {inlineTaskSubmitting ? "Adding…" : "Add"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddingTaskForMsId(null)}
+                      className="text-xs text-muted hover:text-ink cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                )}
               </div>
             ))}
           </div>
@@ -1627,30 +1898,92 @@ export function GoalDetail({ goal, workspaceId, userId, canEdit = true }: GoalDe
 
       {/* Documents */}
       <div className="bg-white rounded-2xl border border-border p-6">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="font-semibold text-ink">Connected Docs ({goal.documents.length})</h2>
-          <Link
-            href={`/workspace/${workspaceId}/docs/new?linkedGoalId=${goal.id}`}
-            className="text-sm text-blue hover:underline flex items-center gap-1"
-          >
-            <FileText size={13} aria-hidden="true" /> Add doc
-          </Link>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <h2 className="font-semibold text-ink">Connected Docs ({linkedDocs.length})</h2>
+          <div className="flex items-center gap-3">
+            {canEdit && availableDocs.some((d) => !linkedDocs.some((ld) => ld.id === d.id)) && (
+              <button
+                type="button"
+                onClick={() => setShowLinkDocPicker((v) => !v)}
+                className="text-xs font-medium text-slate hover:text-blue flex items-center gap-1 cursor-pointer"
+              >
+                <Link2 size={13} aria-hidden="true" /> Link existing doc
+              </button>
+            )}
+            <Link
+              href={`/workspace/${workspaceId}/docs/new?linkedGoalId=${goal.id}`}
+              className="text-sm text-blue hover:underline flex items-center gap-1"
+            >
+              <FileText size={13} aria-hidden="true" /> New doc
+            </Link>
+          </div>
         </div>
-        {goal.documents.length === 0 ? (
+
+        {showLinkDocPicker && canEdit && (
+          <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-offwhite p-3">
+            <select
+              aria-label="Select an existing document to link"
+              value={selectedExistingDocId}
+              onChange={(e) => setSelectedExistingDocId(e.target.value)}
+              className="flex-1 min-w-[200px] rounded-lg border border-border bg-white px-2.5 py-1.5 text-xs text-ink focus:border-blue focus:outline-none"
+            >
+              <option value="">Choose a workspace doc…</option>
+              {availableDocs
+                .filter((d) => !linkedDocs.some((ld) => ld.id === d.id))
+                .map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.title}
+                  </option>
+                ))}
+            </select>
+            <button
+              type="button"
+              disabled={!selectedExistingDocId || linkingDoc}
+              onClick={() => void handleLinkExistingDoc()}
+              className="rounded-lg bg-blue px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-mid disabled:opacity-50 cursor-pointer"
+            >
+              {linkingDoc ? "Linking…" : "Link"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowLinkDocPicker(false)}
+              className="text-xs text-muted hover:text-ink cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {linkedDocs.length === 0 ? (
           <p className="text-sm text-muted">No docs linked yet.</p>
         ) : (
           <div className="space-y-2">
-            {goal.documents.map((doc) => (
-              <Link
+            {linkedDocs.map((doc) => (
+              <div
                 key={doc.id}
-                href={`/workspace/${workspaceId}/docs/${doc.id}`}
                 className="flex items-center gap-3 p-3 rounded-lg hover:bg-offwhite transition-colors"
               >
-                <FileText size={14} className="text-blue shrink-0" aria-hidden="true" />
-                <span className="text-sm text-ink flex-1">{doc.title}</span>
-                <span className="text-xs text-muted">{doc.author?.name}</span>
-                <ChevronRight size={14} className="text-muted" aria-hidden="true" />
-              </Link>
+                <Link
+                  href={`/workspace/${workspaceId}/docs/${doc.id}`}
+                  className="flex items-center gap-3 flex-1 min-w-0"
+                >
+                  <FileText size={14} className="text-blue shrink-0" aria-hidden="true" />
+                  <span className="text-sm text-ink flex-1 truncate">{doc.title}</span>
+                  <span className="text-xs text-muted shrink-0">{doc.author?.name}</span>
+                  <ChevronRight size={14} className="text-muted shrink-0" aria-hidden="true" />
+                </Link>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => void handleUnlinkDoc(doc.id)}
+                    aria-label={`Unlink ${doc.title}`}
+                    title="Unlink from goal"
+                    className="text-[11px] text-muted hover:text-danger px-1.5 py-0.5 rounded cursor-pointer shrink-0"
+                  >
+                    Unlink
+                  </button>
+                )}
+              </div>
             ))}
           </div>
         )}
@@ -1676,12 +2009,32 @@ export function GoalDetail({ goal, workspaceId, userId, canEdit = true }: GoalDe
         <div className="space-y-3 mb-4">
           {comments.map((c) => (
             <div key={c.id} className="flex gap-3">
-              <div className="w-7 h-7 rounded-full bg-blue-light flex items-center justify-center text-blue text-xs font-bold uppercase shrink-0">
-                {c.author.name?.[0] ?? "?"}
-              </div>
+              {c.author.image ? (
+                <Image
+                  src={c.author.image}
+                  alt={c.author.name ?? "Author"}
+                  width={28}
+                  height={28}
+                  className="w-7 h-7 rounded-full object-cover shrink-0"
+                />
+              ) : (
+                <div className="w-7 h-7 rounded-full bg-blue-light flex items-center justify-center text-blue text-xs font-bold uppercase shrink-0">
+                  {c.author.name?.[0] ?? "?"}
+                </div>
+              )}
               <div className="flex-1 bg-offwhite rounded-xl px-3 py-2">
-                <div className="flex items-center justify-between gap-2 mb-0.5">
-                  <span className="text-xs font-medium text-ink">{c.author.name}</span>
+                <div className="flex items-center justify-between gap-2 mb-0.5 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-medium text-ink">{c.author.name || "Teammate"}</span>
+                    {c.createdAt && (
+                      <time
+                        dateTime={new Date(c.createdAt).toISOString()}
+                        className="text-[11px] text-muted"
+                      >
+                        {formatCommentTimestamp(c.createdAt)}
+                      </time>
+                    )}
+                  </div>
                   {c.author.id === userId && (
                     <div className="flex items-center gap-2">
                       <button

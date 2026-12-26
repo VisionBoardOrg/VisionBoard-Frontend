@@ -7,13 +7,19 @@ import { WorkspacesClient } from "@/components/workspace/WorkspacesClient";
 import { AppShell } from "@/components/layout/AppShell";
 
 export const metadata = {
-  title: "Workspaces — VisionBoard",
+  title: "Your Workspaces",
   robots: { index: false, follow: false },
 };
 
-export default async function WorkspacesPage() {
+interface WorkspacesPageProps {
+  searchParams?: Promise<{ new?: string }>;
+}
+
+export default async function WorkspacesPage({ searchParams }: WorkspacesPageProps) {
   const session = await auth();
   if (!session) redirect("/auth/login");
+  const resolvedSearchParams = searchParams ? await searchParams : {};
+  const initialOpenNew = resolvedSearchParams.new === "1";
 
   // Get user (shared via cached getUserPlanAndCredits) and all workspaces the user is a member of
   const [user, memberships] = await Promise.all([
@@ -75,6 +81,7 @@ export default async function WorkspacesPage() {
   return (
     <AppShell
       workspaceId={null}
+      workspaces={workspaces.map((w) => ({ id: w.id, name: w.name }))}
       role={activeMembership?.role ?? session.user.role}
       plan={plan}
       aiCreditsUsed={user?.aiCreditsUsed ?? 0}
@@ -93,6 +100,7 @@ export default async function WorkspacesPage() {
         plan={plan}
         userId={session.user.id}
         inAppShell
+        initialOpenNew={initialOpenNew}
       />
     </AppShell>
   );

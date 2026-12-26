@@ -11,7 +11,7 @@ import {
 
 interface RoadmapPageProps {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ milestoneId?: string }>;
+  searchParams: Promise<{ milestoneId?: string; new?: string }>;
 }
 
 export async function generateMetadata({ params }: RoadmapPageProps) {
@@ -24,7 +24,7 @@ export default async function RoadmapPage({ params, searchParams }: RoadmapPageP
   const session = await auth();
   if (!session) redirect("/auth/login");
 
-  const [{ id }, { milestoneId }] = await Promise.all([params, searchParams]);
+  const [{ id }, { milestoneId, new: openNew }] = await Promise.all([params, searchParams]);
 
   // getSlimWorkspaceMembership and getUserPlanAndCredits are shared with
   // WorkspaceLayout via React.cache() — zero duplicate DB round-trips.
@@ -70,6 +70,7 @@ export default async function RoadmapPage({ params, searchParams }: RoadmapPageP
       upgradePrompt={limit.reason}
       userRole={member.role}
       initialSelectedMilestoneId={milestoneId}
+      initialOpenNewMilestone={openNew === "1"}
     />
   );
 }

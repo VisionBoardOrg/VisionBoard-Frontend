@@ -25,17 +25,32 @@ export async function DELETE(
       return NextResponse.json({ error: "API key not found" }, { status: 404 });
     }
 
+    const { searchParams } = new URL(request.url);
+    const permanent = searchParams.get("permanent") === "1";
+
+    if (permanent) {
+      if (key.revokedAt === null) {
+        return NextResponse.json(
+          { error: "Revoke the API key before deleting it permanently." },
+          { status: 400 }
+        );
+      }
+      await prisma.apiKey.delete({ where: { id } });
+      return NextResponse.json({ success: true, deleted: true }, { status: 200 });
+    }
+
     // Key is already revoked — do not modify it again
     if (key.revokedAt !== null) {
       return NextResponse.json({ error: "API key is already revoked" }, { status: 409 });
     }
 
+    const revokedAt = new Date();
     await prisma.apiKey.update({
       where: { id },
-      data: { revokedAt: new Date() },
+      data: { revokedAt },
     });
 
-    return NextResponse.json({ success: true }, { status: 200 });
+    return NextResponse.json({ success: true, revokedAt: revokedAt.toISOString() }, { status: 200 });
   } catch (error) {
     console.error("[api/user/api-keys/[id] DELETE]", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

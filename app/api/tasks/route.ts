@@ -19,9 +19,11 @@ const assigneeSchema = z.object({
 const createSchema = z.object({
   milestoneId: z.string(),
   title: z.string().min(1).max(300),
+  description: z.string().max(5000).nullable().optional(),
   priority: z.enum(["low", "medium", "high", "urgent"]).optional().default("medium"),
+  storyPoints: z.number().int().min(0).max(100).nullable().optional(),
   assignees: z.array(assigneeSchema).max(MAX_TASK_ASSIGNEES).optional(),
-  dueDate: z.string().or(z.date()).optional(),
+  dueDate: z.string().or(z.date()).nullable().optional(),
 });
 
 export async function GET(request: NextRequest) {
@@ -127,6 +129,8 @@ export async function POST(request: NextRequest) {
       milestoneId: parsed.data.milestoneId,
       workspaceId,
       title: parsed.data.title,
+      ...(parsed.data.description !== undefined ? { description: parsed.data.description } : {}),
+      ...(parsed.data.storyPoints !== undefined ? { storyPoints: parsed.data.storyPoints } : {}),
       priority: parsed.data.priority,
       status: "todo",
       order,
@@ -142,7 +146,8 @@ export async function POST(request: NextRequest) {
       workspaceId,
       taskTitle: task.title,
       actorId: session.user.id,
-      actorName: session.user.name || "A team member",
+      actorName: session.user.name,
+      actorEmail: session.user.email,
       assignees: normalized.assignees,
     });
   }
