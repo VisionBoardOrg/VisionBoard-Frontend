@@ -5,7 +5,7 @@ import { z } from "zod";
 
 const feedbackSchema = z.object({
   workspaceId: z.string().min(1),
-  messageId: z.string().optional(),
+  messageId: z.string().min(1).optional(),
   accepted: z.boolean(),
 });
 
@@ -30,7 +30,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { workspaceId, accepted } = parsed.data;
+  const { workspaceId, messageId, accepted } = parsed.data;
 
   const member = await prisma.workspaceMember.findUnique({
     where: {
@@ -42,27 +42,63 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const latestLog = await prisma.aIGenerationLog.findFirst({
-    where: {
-      workspaceId,
-      userId: session.user.id,
-      feature: "workspace_copilot",
-    },
-    orderBy: { createdAt: "desc" },
-    select: { id: true },
-  });
+  let targetLog: { id: string } | null = null;
 
-  if (latestLog) {
+  if (messageId) {
+    const message = await prisma.copilotMessage.findUnique({
+      where: { id: messageId },
+      select: {
+        id: true,
+        conversation: {
+          select: {
+            userId: true,
+            workspaceId: true,
+          },
+        },
+      },
+    });
+
+    if (
+      !message ||
+      message.conversation.userId !== session.user.id ||
+      message.conversation.workspaceId !== workspaceId
+    ) {
+      return NextResponse.json({ error: "Message not found" }, { status: 404 });
+    }
+
+    targetLog = await prisma.aIGenerationLog.findFirst({
+      where: {
+        workspaceId,
+        userId: session.user.id,
+        feature: "workspace_copilot",
+        entityCreated: messageId,
+      },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    });
+  } else {
+    targetLog = await prisma.aIGenerationLog.findFirst({
+      where: {
+        workspaceId,
+        userId: session.user.id,
+        feature: "workspace_copilot",
+      },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    });
+  }
+
+  if (targetLog) {
     await prisma.aIGenerationLog.update({
-      where: { id: latestLog.id },
+      where: { id: targetLog.id },
       data: { accepted },
     });
   }
 
   return NextResponse.json({
     success: true,
-    updated: Boolean(latestLog),
-    logId: latestLog?.id ?? null,
+    updated: Boolean(targetLog),
+    logId: targetLog?.id ?? null,
     accepted,
   });
 }

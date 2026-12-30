@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import {
   Target,
@@ -16,7 +16,6 @@ import {
   Trash2,
   Loader2,
   ArrowRight,
-  HardDrive,
   type LucideIcon,
 } from "lucide-react";
 import { TemplateApplyButton } from "@/components/workspace/TemplateApplyButton";
@@ -70,6 +69,60 @@ const ICON_MAP: Record<string, LucideIcon> = {
 };
 
 const STORAGE_KEY = "vb_custom_templates_v1";
+const STORAGE_SYNC_EVENT = "vb:custom-templates-updated";
+const EMPTY_CUSTOM_TEMPLATES: TemplateCardItem[] = [];
+
+let cachedTemplatesRaw: string | null = null;
+let cachedTemplatesSnapshot: TemplateCardItem[] = EMPTY_CUSTOM_TEMPLATES;
+
+function subscribeToCustomTemplates(onStoreChange: () => void) {
+  window.addEventListener("storage", onStoreChange);
+  window.addEventListener(STORAGE_SYNC_EVENT, onStoreChange);
+  return () => {
+    window.removeEventListener("storage", onStoreChange);
+    window.removeEventListener(STORAGE_SYNC_EVENT, onStoreChange);
+  };
+}
+
+function getCustomTemplatesSnapshot(): TemplateCardItem[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw === cachedTemplatesRaw) return cachedTemplatesSnapshot;
+    cachedTemplatesRaw = raw;
+    if (!raw) {
+      cachedTemplatesSnapshot = EMPTY_CUSTOM_TEMPLATES;
+      return cachedTemplatesSnapshot;
+    }
+    const parsed = JSON.parse(raw) as TemplateCardItem[];
+    cachedTemplatesSnapshot = Array.isArray(parsed) ? parsed : EMPTY_CUSTOM_TEMPLATES;
+    return cachedTemplatesSnapshot;
+  } catch {
+    return EMPTY_CUSTOM_TEMPLATES;
+  }
+}
+
+function getCustomTemplatesServerSnapshot(): TemplateCardItem[] {
+  return EMPTY_CUSTOM_TEMPLATES;
+}
+
+function persistCustomTemplates(next: TemplateCardItem[]) {
+  try {
+    const serialized = JSON.stringify(next);
+    window.localStorage.setItem(STORAGE_KEY, serialized);
+    cachedTemplatesRaw = serialized;
+    cachedTemplatesSnapshot = next;
+  } catch {
+    cachedTemplatesSnapshot = next;
+  }
+  window.dispatchEvent(new Event(STORAGE_SYNC_EVENT));
+}
+
+function createCustomTemplateId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `custom_${crypto.randomUUID()}`;
+  }
+  return `custom_${Date.now()}`;
+}
 
 export function TemplatesGridClient({
   workspaceId,
@@ -82,7 +135,11 @@ export function TemplatesGridClient({
   const { confirm: confirmDialog } = useConfirm();
   const { toast } = useToast();
 
-  const [customTemplates, setCustomTemplates] = useState<TemplateCardItem[]>([]);
+  const customTemplates = useSyncExternalStore(
+    subscribeToCustomTemplates,
+    getCustomTemplatesSnapshot,
+    getCustomTemplatesServerSnapshot
+  );
   const [previewTemplate, setPreviewTemplate] = useState<TemplateCardItem | null>(null);
   const [applyingCustomId, setApplyingCustomId] = useState<string | null>(null);
 
@@ -100,27 +157,6 @@ export function TemplatesGridClient({
     initialFocusRef: saveNameInputRef,
   });
 
-  useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as TemplateCardItem[];
-        if (Array.isArray(parsed)) setCustomTemplates(parsed);
-      }
-    } catch {
-      // Ignore invalid localStorage
-    }
-  }, []);
-
-  function persistCustomTemplates(next: TemplateCardItem[]) {
-    setCustomTemplates(next);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage quota
-    }
-  }
-
   function handleSaveCurrentAsTemplate(e: React.FormEvent) {
     e.preventDefault();
     if (!customName.trim()) return;
@@ -134,12 +170,11 @@ export function TemplatesGridClient({
     }
 
     const newTmpl: TemplateCardItem = {
-      id: `custom_${Date.now()}`,
+      id: createCustomTemplateId(),
       name: customName.trim(),
       description:
         customDesc.trim() ||
-        `Saved framework from ${workspaceName} (${currentWorkspaceGoals.length} goal${
-          currentWorkspaceGoals.length !== 1 ? "s" : ""
+        `Saved framework from ${workspaceName} (${currentWorkspaceGoals.length} goal${currentWorkspaceGoals.length !== 1 ? "s" : ""
         }).`,
       icon: "Zap",
       isCustom: true,
@@ -259,12 +294,8 @@ export function TemplatesGridClient({
                     <div className="min-w-0">
                       <h2 className="font-semibold text-ink text-base truncate">{tmpl.name}</h2>
                       {tmpl.isCustom && (
-                        <span
-                          title="Saved locally in this browser (localStorage) — not synced across devices or teammates."
-                          className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 border border-violet-200 mt-0.5"
-                        >
-                          <HardDrive size={10} aria-hidden="true" />
-                          Saved in this browser
+                        <span className="inline-block text-[10px] font-semibold px-2 py-0.2 rounded-full bg-violet-50 text-violet-700 border border-violet-200 mt-0.5">
+                          Custom
                         </span>
                       )}
                     </div>
@@ -350,7 +381,7 @@ export function TemplatesGridClient({
           ref={previewDialogRef}
           closedby="any"
           aria-labelledby="template-preview-title"
-          className="m-auto bg-white rounded-2xl border border-border shadow-2xl w-[calc(100%-2rem)] max-w-2xl p-0 overflow-hidden backdrop:bg-black/40 backdrop:backdrop-blur-sm"
+          className="genie-dialog m-auto bg-white rounded-2xl border border-border shadow-2xl w-[calc(100%-2rem)] max-w-2xl p-0 overflow-hidden backdrop:bg-black/40 backdrop:backdrop-blur-sm"
         >
           <div className="flex items-center justify-between px-6 py-4 border-b border-border bg-offwhite/60">
             <div>
@@ -358,12 +389,6 @@ export function TemplatesGridClient({
                 {previewTemplate.name} — Preview
               </h2>
               <p className="text-xs text-slate mt-0.5">{previewTemplate.description}</p>
-              {previewTemplate.isCustom && (
-                <p className="inline-flex items-center gap-1 text-[11px] text-violet-700 mt-1">
-                  <HardDrive size={11} aria-hidden="true" />
-                  Saved locally in this browser (localStorage) — only available on this device.
-                </p>
-              )}
             </div>
             <button
               type="button"
@@ -553,8 +578,7 @@ export function TemplatesGridClient({
                 (s, g) => s + g.milestones.reduce((ms, m) => ms + m.tasks.length, 0),
                 0
               )}{" "}
-              tasks from <strong>{workspaceName}</strong>. Custom templates are saved locally in
-              this browser (localStorage) and are not synced across devices or teammates.
+              tasks from <strong>{workspaceName}</strong>.
             </p>
             <div className="flex items-center justify-end gap-2 pt-1">
               <button

@@ -139,18 +139,24 @@ export function WorkspacesClient({
   // ── Leave state ──
   const [leavingId, setLeavingId] = useState<string | null>(null);
 
+  // Keep the local list in sync when the server component re-renders with fresh data.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- mirror the server prop into local list state
     setWorkspaces(initialWorkspaces);
   }, [initialWorkspaces]);
 
-  // Also honor client-side navigation to /workspaces?new=1
+  // Also honor client-side navigation to /workspaces?new=1.
+  // Uses a ref to detect the change so the modal only opens when the flag flips on
+  // (not merely when atLimit changes), matching the previous behavior.
+  const prevInitialOpenNewRef = useRef(initialOpenNew);
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("new") === "1" && !atLimit) {
+    if (prevInitialOpenNewRef.current === initialOpenNew) return;
+    prevInitialOpenNewRef.current = initialOpenNew;
+    if (initialOpenNew && !atLimit) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- open the modal in response to a prop/URL change
       setShowNew(true);
     }
-  }, [atLimit]);
+  }, [initialOpenNew, atLimit]);
 
   useModalA11y(
     newModalRef,
