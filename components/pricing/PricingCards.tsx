@@ -85,7 +85,7 @@ const plans = [
       "Up to 100 team members",
       "1 GB document storage (unlimited docs)",
       "Unlimited AI credits",
-      "Integrations & AI goal deconstructor",
+      "Integrations (coming soon) & AI goal deconstructor",
       "Extended 90-day activity history",
       "Priority support",
     ],

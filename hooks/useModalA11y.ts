@@ -1,6 +1,14 @@
 "use client";
 
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type RefObject } from "react";
+import {
+  ensureGenieTriggerTracking,
+  playModalGenieClose,
+  playModalGenieOpen,
+} from "@/hooks/useGenieEffect";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -12,6 +20,10 @@ interface UseModalA11yOptions {
   lockScroll?: boolean;
   /** Trap Tab focus inside non-<dialog> overlays (default: true; set false for non-modal side panels per dialog Rule 2). */
   trapFocus?: boolean;
+  /** Enable GPU-accelerated macOS Genie open/close deformation for `<dialog>` modals (default: true; automatically skipped on `.mobile-nav-drawer`). */
+  genie?: boolean;
+  /** Optional explicit trigger element to anchor the Genie effect to. */
+  triggerRef?: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -32,12 +44,23 @@ export function useModalA11y(
   const onCloseRef = useRef(onClose);
   const initialFocusRef = options?.initialFocusRef;
   const trapFocus = options?.trapFocus ?? true;
+  const genieEnabled = options?.genie ?? true;
+  const triggerRef = options?.triggerRef;
+  const modalWindowId = useId();
+
+  useEffect(() => {
+    ensureGenieTriggerTracking();
+  }, []);
 
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
 
-  useEffect(() => {
+  // Use useLayoutEffect so native `<dialog>` opens before paint (letting us capture
+  // its exact layout for the WebGL Genie restore animation) AND cleanup runs
+  // synchronously before React detaches the DOM node (so we capture the live modal
+  // content for the WebGL Genie minimize animation on close/cancel).
+  useIsomorphicLayoutEffect(() => {
     if (!active) return;
 
     const node = ref.current;
@@ -46,6 +69,9 @@ export function useModalA11y(
     const previouslyFocused = document.activeElement as HTMLElement | null;
 
     if (typeof HTMLDialogElement !== "undefined" && node instanceof HTMLDialogElement) {
+      const shouldUseGenie =
+        genieEnabled && !node.classList.contains("mobile-nav-drawer");
+
       if (!node.open) {
         try {
           node.showModal();
@@ -53,6 +79,12 @@ export function useModalA11y(
           // Ignore if already open in another mode
         }
       }
+
+      const cleanupGenieOpen = shouldUseGenie
+        ? playModalGenieOpen(modalWindowId, node, previouslyFocused, {
+            triggerElement: triggerRef?.current,
+          })
+        : null;
 
       const focusFrame = requestAnimationFrame(() => {
         if (initialFocusRef?.current && node.contains(initialFocusRef.current)) {
@@ -100,6 +132,14 @@ export function useModalA11y(
         cancelAnimationFrame(focusFrame);
         node.removeEventListener("cancel", handleCancel);
         cleanupLightDismiss?.();
+        cleanupGenieOpen?.();
+
+        if (shouldUseGenie && node.open) {
+          playModalGenieClose(modalWindowId, node, {
+            triggerElement: triggerRef?.current,
+          });
+        }
+
         if (node.open) {
           try {
             node.close();
@@ -173,5 +213,5 @@ export function useModalA11y(
         previouslyFocused.focus();
       }
     };
-  }, [ref, active, initialFocusRef, trapFocus]);
+  }, [ref, active, initialFocusRef, trapFocus, genieEnabled, triggerRef, modalWindowId]);
 }

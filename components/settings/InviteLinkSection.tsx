@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link2, Copy, Check, RefreshCw, Trash2, Loader2, AlertCircle } from "lucide-react";
 import { useConfirm } from "@/context/ConfirmContext";
 import { useClipboard } from "@/hooks/useClipboard";
@@ -27,7 +27,11 @@ export function InviteLinkSection({
   const [token, setToken] = useState<string | null>(initialToken);
   const [loading, setLoading] = useState<"generate" | "regenerate" | "revoke" | null>(null);
   const [error, setError] = useState("");
-  const [origin] = useState(() => (typeof window !== "undefined" ? window.location.origin : ""));
+  const [origin, setOrigin] = useState("");
+
+  useEffect(() => {
+    setOrigin(window.location.origin);
+  }, []);
 
   const inviteUrl = token ? (origin ? `${origin}/invite/${token}` : `/invite/${token}`) : null;
 

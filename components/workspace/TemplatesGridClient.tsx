@@ -16,6 +16,7 @@ import {
   Trash2,
   Loader2,
   ArrowRight,
+  HardDrive,
   type LucideIcon,
 } from "lucide-react";
 import { TemplateApplyButton } from "@/components/workspace/TemplateApplyButton";
@@ -258,8 +259,12 @@ export function TemplatesGridClient({
                     <div className="min-w-0">
                       <h2 className="font-semibold text-ink text-base truncate">{tmpl.name}</h2>
                       {tmpl.isCustom && (
-                        <span className="inline-block text-[10px] font-semibold px-2 py-0.2 rounded-full bg-violet-50 text-violet-700 border border-violet-200 mt-0.5">
-                          Custom
+                        <span
+                          title="Saved locally in this browser (localStorage) — not synced across devices or teammates."
+                          className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 border border-violet-200 mt-0.5"
+                        >
+                          <HardDrive size={10} aria-hidden="true" />
+                          Saved in this browser
                         </span>
                       )}
                     </div>
@@ -353,6 +358,12 @@ export function TemplatesGridClient({
                 {previewTemplate.name} — Preview
               </h2>
               <p className="text-xs text-slate mt-0.5">{previewTemplate.description}</p>
+              {previewTemplate.isCustom && (
+                <p className="inline-flex items-center gap-1 text-[11px] text-violet-700 mt-1">
+                  <HardDrive size={11} aria-hidden="true" />
+                  Saved locally in this browser (localStorage) — only available on this device.
+                </p>
+              )}
             </div>
             <button
               type="button"
@@ -542,7 +553,8 @@ export function TemplatesGridClient({
                 (s, g) => s + g.milestones.reduce((ms, m) => ms + m.tasks.length, 0),
                 0
               )}{" "}
-              tasks from <strong>{workspaceName}</strong>.
+              tasks from <strong>{workspaceName}</strong>. Custom templates are saved locally in
+              this browser (localStorage) and are not synced across devices or teammates.
             </p>
             <div className="flex items-center justify-end gap-2 pt-1">
               <button

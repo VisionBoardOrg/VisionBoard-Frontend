@@ -41,19 +41,32 @@ export function readDateFormatPreference(): DateFormatPreference {
   return "MMM D, YYYY";
 }
 
-export function formatAppDate(
-  value: Date | string | number | null | undefined,
-  opts?: { format?: DateFormatPreference; includeYear?: boolean }
-): string {
-  if (!value) return "";
-  const d = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(d.getTime())) return "";
+export function readTimezonePreference(): string | null {
+  if (typeof document !== "undefined") {
+    const match = document.cookie.match(/(?:^|;\s*)vb_timezone=([^;]+)/);
+    if (match?.[1]) {
+      const decoded = decodeURIComponent(match[1]).trim();
+      if (decoded) {
+        if (decoded === "UTC") return "UTC";
+        try {
+          new Intl.DateTimeFormat("en-US", { timeZone: decoded });
+          return decoded;
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+  return null;
+}
 
-  const fmt = opts?.format ?? "MMM D, YYYY";
-  const includeYear = opts?.includeYear ?? true;
-  const year = d.getUTCFullYear();
-  const monthIdx = d.getUTCMonth();
-  const day = d.getUTCDate();
+function formatDateParts(
+  year: number,
+  monthIdx: number,
+  day: number,
+  fmt: DateFormatPreference,
+  includeYear: boolean
+): string {
   const monthName = MONTHS_SHORT[monthIdx] ?? "Jan";
 
   if (fmt === "YYYY-MM-DD") {
@@ -69,14 +82,71 @@ export function formatAppDate(
   return includeYear ? `${monthName} ${day}, ${year}` : `${monthName} ${day}`;
 }
 
-export function formatAppDateTime(
-  value: Date | string | number | null | undefined
+export function formatAppDate(
+  value: Date | string | number | null | undefined,
+  opts?: { format?: DateFormatPreference; includeYear?: boolean }
 ): string {
   if (!value) return "";
   const d = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(d.getTime())) return "";
 
-  const datePart = formatAppDate(d);
+  const fmt = opts?.format ?? readDateFormatPreference();
+  const includeYear = opts?.includeYear ?? true;
+
+  return formatDateParts(
+    d.getUTCFullYear(),
+    d.getUTCMonth(),
+    d.getUTCDate(),
+    fmt,
+    includeYear
+  );
+}
+
+export function formatAppDateTime(
+  value: Date | string | number | null | undefined,
+  opts?: { format?: DateFormatPreference; timeZone?: string }
+): string {
+  if (!value) return "";
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+
+  const fmt = opts?.format ?? readDateFormatPreference();
+  const timeZone = opts?.timeZone ?? readTimezonePreference();
+
+  if (timeZone && timeZone !== "UTC") {
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        hour12: true,
+        timeZoneName: "short",
+      }).formatToParts(d);
+
+      const getPart = (type: Intl.DateTimeFormatPartTypes) =>
+        parts.find((p) => p.type === type)?.value ?? "";
+
+      const year = Number(getPart("year"));
+      const monthIdx = Number(getPart("month")) - 1;
+      const day = Number(getPart("day"));
+      const hour = getPart("hour");
+      const minute = getPart("minute");
+      const dayPeriod = getPart("dayPeriod").toUpperCase();
+      const tzName = getPart("timeZoneName") || timeZone;
+
+      if (!Number.isNaN(year) && monthIdx >= 0 && monthIdx <= 11 && !Number.isNaN(day) && hour && minute) {
+        const datePart = formatDateParts(year, monthIdx, day, fmt, true);
+        return `${datePart} · ${hour}:${minute} ${dayPeriod} ${tzName}`;
+      }
+    } catch {
+      // Fall back to deterministic UTC formatting on invalid timezone
+    }
+  }
+
+  const datePart = formatAppDate(d, { format: fmt });
   const hours = d.getUTCHours();
   const minutes = String(d.getUTCMinutes()).padStart(2, "0");
   const period = hours >= 12 ? "PM" : "AM";

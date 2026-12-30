@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import PricingHero from "@/components/pricing/PricingHero";
@@ -17,10 +17,34 @@ interface PricingClientProps {
 
 export default function PricingClient({
   isAuthenticated = false,
-  workspaceId,
-  currentPlan,
+  workspaceId: initialWorkspaceId,
+  currentPlan: initialPlan,
 }: PricingClientProps) {
   const [isAnnual, setIsAnnual] = useState(false);
+  const [workspaceId, setWorkspaceId] = useState(initialWorkspaceId);
+  const [currentPlan, setCurrentPlan] = useState(initialPlan);
+
+  // Refresh plan/workspace in the background after paint so SSR stays instant
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let cancelled = false;
+    fetch("/api/auth/me")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.user) return;
+        if (typeof data.user.plan === "string") {
+          setCurrentPlan(data.user.plan);
+        }
+        const firstWorkspaceId = data.user.memberships?.[0]?.workspace?.id;
+        if (typeof firstWorkspaceId === "string" && firstWorkspaceId) {
+          setWorkspaceId(firstWorkspaceId);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated]);
 
   return (
     <div className="min-h-screen bg-offwhite text-ink font-sans flex flex-col justify-between">

@@ -44,6 +44,7 @@ interface InteractiveGanttProps {
   timeScale: TimeScale;
   highlightCriticalPath: boolean;
   showBaseline: boolean;
+  canEdit?: boolean;
   filterStatus?: string;
   searchQuery?: string;
   collapseSignal?: { collapsed: boolean; seq: number };
@@ -109,6 +110,7 @@ export function InteractiveGantt({
   timeScale,
   highlightCriticalPath,
   showBaseline,
+  canEdit = true,
   filterStatus,
   searchQuery = "",
   collapseSignal,
@@ -522,6 +524,7 @@ export function InteractiveGantt({
     milestone: GanttMilestone,
     type: "move" | "resize-left" | "resize-right"
   ) {
+    if (!canEdit) return;
     if (e.button !== 0 && e.pointerType === "mouse") return;
     e.stopPropagation();
 
@@ -804,7 +807,7 @@ export function InteractiveGantt({
                     >
                       {progressPct}% milestones
                     </span>
-                    {onAddMilestoneClick && (
+                    {canEdit && onAddMilestoneClick && (
                       <button
                         type="button"
                         onClick={() => onAddMilestoneClick(goal.id)}
@@ -962,7 +965,7 @@ export function InteractiveGantt({
                         >
                           {progressPct}% milestones
                         </span>
-                        {onAddMilestoneClick && (
+                        {canEdit && onAddMilestoneClick && (
                           <button
                             type="button"
                             onClick={() => onAddMilestoneClick(goal.id)}
@@ -1258,7 +1261,9 @@ export function InteractiveGantt({
                                   openMilestoneDrawer(ms);
                                 }
                               }}
-                              className={`absolute h-7 rounded-xl flex items-center justify-between px-2.5 cursor-grab active:cursor-grabbing transition-shadow z-5 shadow-xs border focus:outline-none focus-visible:ring-2 focus-visible:ring-blue ${
+                              className={`absolute h-7 rounded-xl flex items-center justify-between px-2.5 ${
+                                canEdit ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
+                              } transition-shadow z-5 shadow-xs border focus:outline-none focus-visible:ring-2 focus-visible:ring-blue ${
                                 theme.bg
                               } ${theme.border} ${theme.text} ${
                                 isCritical
@@ -1267,12 +1272,14 @@ export function InteractiveGantt({
                               } ${isDraggingCurrent ? "opacity-90 ring-2 ring-blue" : ""}`}
                             >
                               {/* Left Resize Handle */}
-                              <div
-                                onPointerDown={(e) => startDrag(e, ms, "resize-left")}
-                                onClick={(e) => e.stopPropagation()}
-                                className="absolute left-0 top-0 bottom-0 w-2.5 cursor-ew-resize hover:bg-ink/20 rounded-l-xl transition-colors"
-                                title="Drag to adjust start date"
-                              />
+                              {canEdit && (
+                                <div
+                                  onPointerDown={(e) => startDrag(e, ms, "resize-left")}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="absolute left-0 top-0 bottom-0 w-2.5 cursor-ew-resize hover:bg-ink/20 rounded-l-xl transition-colors"
+                                  title="Drag to adjust start date"
+                                />
+                              )}
 
                               {/* Content Label */}
                               <div className="flex items-center gap-1.5 min-w-0 overflow-hidden pointer-events-none">
@@ -1290,12 +1297,14 @@ export function InteractiveGantt({
                               </span>
 
                               {/* Right Resize Handle */}
-                              <div
-                                onPointerDown={(e) => startDrag(e, ms, "resize-right")}
-                                onClick={(e) => e.stopPropagation()}
-                                className="absolute right-0 top-0 bottom-0 w-2.5 cursor-ew-resize hover:bg-ink/20 rounded-r-xl transition-colors"
-                                title="Drag to adjust target date"
-                              />
+                              {canEdit && (
+                                <div
+                                  onPointerDown={(e) => startDrag(e, ms, "resize-right")}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="absolute right-0 top-0 bottom-0 w-2.5 cursor-ew-resize hover:bg-ink/20 rounded-r-xl transition-colors"
+                                  title="Drag to adjust target date"
+                                />
+                              )}
                             </div>
                           </div>
                         );
@@ -1314,6 +1323,7 @@ export function InteractiveGantt({
         milestone={selectedMilestone}
         allMilestones={allMilestones}
         goals={goals.map((g) => ({ id: g.id, title: g.title }))}
+        canEdit={canEdit}
         onClose={() => {
           setIsDrawerOpen(false);
           setSelectedMilestoneId(null);

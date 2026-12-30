@@ -102,6 +102,55 @@ async function resolveWorkspaceId(
   return null;
 }
 
+const entityTypeSchema = z.enum(["goal", "milestone", "task", "document"]);
+
+export async function GET(request: NextRequest) {
+  const session = await auth();
+  if (!session?.user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const { searchParams } = new URL(request.url);
+  const parsedType = entityTypeSchema.safeParse(searchParams.get("entityType"));
+  const entityId = searchParams.get("entityId") ?? "";
+
+  if (!parsedType.success || !entityId) {
+    return NextResponse.json({ error: "Valid entityType and entityId are required" }, { status: 400 });
+  }
+  const entityType = parsedType.data;
+
+  const workspaceId = await resolveWorkspaceId(
+    entityType,
+    entityType === "goal" ? entityId : undefined,
+    entityType === "milestone" ? entityId : undefined,
+    entityType === "task" ? entityId : undefined,
+    entityType === "document" ? entityId : undefined
+  );
+  if (!workspaceId) return NextResponse.json({ error: "Entity not found" }, { status: 404 });
+
+  const member = await prisma.workspaceMember.findUnique({
+    where: { workspaceId_userId: { workspaceId, userId: session.user.id } },
+  });
+  if (!member) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+
+  const entityFilter =
+    entityType === "goal"
+      ? { goalId: entityId }
+      : entityType === "milestone"
+      ? { milestoneId: entityId }
+      : entityType === "task"
+      ? { taskId: entityId }
+      : { documentId: entityId };
+
+  const comments = await prisma.comment.findMany({
+    where: { entityType, ...entityFilter },
+    include: { author: { select: { id: true, name: true, image: true } } },
+    orderBy: { createdAt: "asc" },
+    take: 200,
+    relationLoadStrategy: "join",
+  });
+
+  return NextResponse.json({ comments });
+}
+
 export async function POST(request: NextRequest) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

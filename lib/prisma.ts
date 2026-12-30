@@ -39,9 +39,9 @@ const DEFAULT_PROD_CONNECTION_LIMIT         = 5;
 const SUPABASE_SESSION_CONNECTION_LIMIT     = 3;
 const DEV_CONNECTION_LIMIT                  = 5;
 const PROD_POOL_TIMEOUT_SECONDS             = 5;
-const DEV_POOL_TIMEOUT_SECONDS              = 30;
+const DEV_POOL_TIMEOUT_SECONDS              = 10;
 const PROD_CONNECT_TIMEOUT_SECONDS          = 10;
-const DEV_CONNECT_TIMEOUT_SECONDS           = 30;
+const DEV_CONNECT_TIMEOUT_SECONDS           = 10;
 
 const MAX_TRANSIENT_RETRIES = 2;
 const RETRY_BASE_MS         = 100;
@@ -109,6 +109,8 @@ function buildPoolSafeUrl(rawUrl: string | undefined): string {
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
+  prismaMiddlewareRegistered?: boolean;
+  prismaTeardownRegistered?: boolean;
 };
 
 export const prisma =
@@ -132,34 +134,37 @@ globalForPrisma.prisma = prisma;
 // using jittered exponential backoff. Only retries known-transient pool
 // errors (e.g. EMAXCONNSESSION digest 669171692) — everything else rethrows
 // on the first failure so real bugs are visible.
-prisma.$use(async (params, next) => {
-  let attempt = 0;
-  // eslint-disable-next-line no-constant-condition
-  while (true) {
-    try {
-      return await next(params);
-    } catch (err) {
-      attempt += 1;
-      const errMsg = err instanceof Error ? err.message : String(err);
-      const isPoolWaitTimeout = /timed out fetching a new connection/i.test(errMsg);
-      const maxAttempts = isPoolWaitTimeout ? 1 : MAX_TRANSIENT_RETRIES;
-      if (attempt > maxAttempts || !isTransientPoolError(err)) {
-        throw err;
-      }
-      // Jittered exponential backoff: ~100ms, ~200ms (±25%).
-      const backoff =
-        RETRY_BASE_MS * 2 ** (attempt - 1) * (0.75 + Math.random() * 0.5);
-      if (isProd) {
+// Guarded with a globalThis flag so HMR / route recompiles never stack
+// duplicate middleware on the singleton client.
+if (!globalForPrisma.prismaMiddlewareRegistered) {
+  globalForPrisma.prismaMiddlewareRegistered = true;
+  prisma.$use(async (params, next) => {
+    let attempt = 0;
+    // eslint-disable-next-line no-constant-condition
+    while (true) {
+      try {
+        return await next(params);
+      } catch (err) {
+        attempt += 1;
+        const errMsg = err instanceof Error ? err.message : String(err);
+        const isPoolWaitTimeout = /timed out fetching a new connection/i.test(errMsg);
+        const maxAttempts = isPoolWaitTimeout ? 0 : MAX_TRANSIENT_RETRIES;
+        if (attempt > maxAttempts || !isTransientPoolError(err)) {
+          throw err;
+        }
+        // Jittered exponential backoff: ~100ms, ~200ms (±25%).
+        const backoff =
+          RETRY_BASE_MS * 2 ** (attempt - 1) * (0.75 + Math.random() * 0.5);
         console.warn(
           `[prisma] transient pool error on ${params.model ?? "?"}.${params.action} ` +
             `(attempt ${attempt}/${maxAttempts}); retrying in ${backoff.toFixed(0)}ms — ` +
             errMsg
         );
+        await sleepMs(backoff);
       }
-      await sleepMs(backoff);
     }
-  }
-});
+  });
+}
 
 // Note: We do not call an eager unawaited `prisma.$connect()` at module load
 // because `instrumentation.ts` runs its startup query immediately upon import,
@@ -169,7 +174,13 @@ prisma.$use(async (params, next) => {
 // Graceful teardown: give connections back on process exit so the pooler
 // doesn't keep them pinned for its own idle-reclaim timeout (~60s). This
 // matters a lot during rolling deploys where N old processes exit at once.
-if (typeof process !== "undefined" && typeof process.on === "function") {
+// Guarded with a globalThis flag so HMR never leaks duplicate process listeners.
+if (
+  !globalForPrisma.prismaTeardownRegistered &&
+  typeof process !== "undefined" &&
+  typeof process.on === "function"
+) {
+  globalForPrisma.prismaTeardownRegistered = true;
   const cleanup = () => {
     void prisma.$disconnect().catch(() => {});
   };

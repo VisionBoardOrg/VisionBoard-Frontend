@@ -450,8 +450,8 @@ export function KanbanView({
         onDragCancel={handleDragCancel}
         onDragEnd={handleDragEnd}
       >
-        {/* pb-24 keeps column content clear of the bottom floating toolbar */}
-        <div className="flex-1 w-full min-h-[500px] px-6 pt-3 pb-24 overflow-x-auto flex items-start gap-5 select-none no-scrollbar">
+        {/* pb-24 keeps column content clear of the bottom floating toolbar; fluid 4-col grid fits 1280-1440px desktop without clipping COMPLETE */}
+        <div className="flex-1 w-full min-h-[500px] px-4 sm:px-6 pt-3 pb-24 overflow-x-auto grid grid-cols-[repeat(4,minmax(220px,1fr))] gap-3 xl:gap-4 items-start select-none">
           {KANBAN_GROUPS.map((group) => {
             const columnItems = itemsByGroup.get(group.id) ?? [];
             return (
@@ -540,7 +540,7 @@ function KanbanColumn({
   return (
     <div
       ref={setNodeRef}
-      className={`kanban-column w-80 shrink-0 bg-slate-100/70 rounded-2xl p-4 border transition-colors flex flex-col gap-3 min-h-[460px] ${
+      className={`kanban-column min-w-0 w-full bg-slate-100/70 rounded-2xl p-3.5 border transition-colors flex flex-col gap-3 min-h-[460px] ${
         isOver ? "border-purple-400 bg-purple-50/40 ring-2 ring-purple-400/20" : "border-slate-200/70"
       }`}
     >
@@ -729,20 +729,11 @@ function KanbanCardItem({
     <div
       ref={setNodeRef}
       style={style}
-      {...attributes}
-      {...listeners}
+      role="group"
+      aria-label={`${title} milestone card`}
+      onPointerDown={(e) => listeners?.onPointerDown?.(e as never)}
       onClick={onSelect}
-      onKeyDown={(e) => {
-        if (e.target !== e.currentTarget) return;
-        if (!isDragging && (e.key === "Enter" || e.key === " ")) {
-          e.preventDefault();
-          onSelect();
-          return;
-        }
-        listeners?.onKeyDown?.(e as never);
-      }}
-      aria-label={`${title} — open details`}
-      className={`bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs hover:shadow-md transition-all cursor-grab active:cursor-grabbing group relative focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-600 ${
+      className={`bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs hover:shadow-md transition-all cursor-grab active:cursor-grabbing group relative focus-within:ring-2 focus-within:ring-purple-600/30 ${
         isSelected ? "ring-2 ring-purple-600 border-purple-600" : ""
       }`}
     >
@@ -769,8 +760,24 @@ function KanbanCardItem({
         </button>
       </div>
 
-      {/* Milestone Title */}
-      <h4 className="text-xs font-semibold text-slate-900 leading-snug">{title}</h4>
+      {/* Milestone Title — keyboard-accessible trigger without nesting buttons inside role="button" */}
+      <h4 className="text-xs font-semibold text-slate-900 leading-snug">
+        <button
+          type="button"
+          {...attributes}
+          {...listeners}
+          role={undefined}
+          aria-pressed={undefined}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelect();
+          }}
+          className="text-left hover:text-purple-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-600 rounded"
+        >
+          {title}
+        </button>
+      </h4>
 
       {/* Progress Bar & Expand/Collapse Toggle Header */}
       <button

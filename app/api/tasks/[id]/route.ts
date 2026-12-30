@@ -52,6 +52,7 @@ export async function PATCH(
 
   // Single consolidated query: fetch task, milestone goal, and workspace memberships in 1 SQL round-trip
   const task = await prisma.task.findUnique({
+    relationLoadStrategy: "join",
     where: { id },
     include: {
       assignees: { select: { userId: true, role: true } },
@@ -118,11 +119,21 @@ export async function PATCH(
     updateData.blockedReason = null;
   }
 
-  const updated = await prisma.task.update({ where: { id }, data: updateData as never });
-
-  // Route the assignment write through the shared module (owner invariant +
-  // notification behaviour live in one place).
-  if (normalizedAssignees !== null) {
+  let finalTask;
+  if (normalizedAssignees === null) {
+    finalTask = await prisma.task.update({
+      relationLoadStrategy: "join",
+      where: { id },
+      data: updateData as never,
+      include: { ...assigneesInclude },
+    });
+  } else {
+    const updated = await prisma.task.update({
+      where: { id },
+      data: updateData as never,
+    });
+    // Route the assignment write through the shared module (owner invariant +
+    // notification behaviour live in one place).
     await setTaskAssignments({
       taskId: id,
       workspaceId,
@@ -132,6 +143,12 @@ export async function PATCH(
       actorEmail: session.user.email,
       assignees: normalizedAssignees,
     });
+    finalTask =
+      (await prisma.task.findUnique({
+        relationLoadStrategy: "join",
+        where: { id },
+        include: { ...assigneesInclude },
+      })) ?? updated;
   }
 
   // Offload auxiliary updates to Next.js after() — response is returned immediately to client,
@@ -167,7 +184,7 @@ export async function PATCH(
     if (parsed.data.status === "blocked" && task.status !== "blocked") {
       dispatchTaskBlockedNotification({
         taskId: id,
-        taskTitle: updated.title,
+        taskTitle: finalTask.title,
         blockedReason: parsed.data.blockedReason,
         workspaceId,
         updaterId: session.user.id,
@@ -176,14 +193,9 @@ export async function PATCH(
     }
   });
 
-  const finalTask = await prisma.task.findUnique({
-    where: { id },
-    include: { ...assigneesInclude },
-  });
-
   invalidateWorkspaceDataCache({ workspaceId });
 
-  return NextResponse.json({ task: finalTask ?? updated });
+  return NextResponse.json({ task: finalTask });
 }
 
 export async function DELETE(
@@ -196,6 +208,7 @@ export async function DELETE(
   const { id } = await params;
 
   const task = await prisma.task.findUnique({
+    relationLoadStrategy: "join",
     where: { id },
     include: { milestone: { select: { goal: { select: { workspaceId: true } } } } },
   });

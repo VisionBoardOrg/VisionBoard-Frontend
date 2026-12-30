@@ -22,6 +22,46 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: "2026-12-workspace-workflows-and-motion-polish",
+    date: "2026-12-29",
+    displayDate: "December 29, 2026",
+    title: "Copilot history, inline collaboration & motion polish",
+    summary:
+      "A broad workspace upgrade bringing conversation history to AI Copilot, inline comments and linked docs on tasks and milestones, smoother animations across the app, and faster, more consistent everyday workflows.",
+    items: [
+      {
+        category: "new",
+        title: "AI Copilot history & response feedback",
+        description:
+          "Browse, resume, or delete past conversations directly inside the AI Copilot drawer, and submit thumbs-up or thumbs-down feedback on assistant responses.",
+      },
+      {
+        category: "new",
+        title: "Inline comments, linked docs & quick milestone tasks",
+        description:
+          "Read and post @mention comments and inspect linked documents right from the task modal and milestone drawer, plus create new tasks directly inside a milestone.",
+      },
+      {
+        category: "improved",
+        title: "Smoother motion, Genie modals & task transitions",
+        description:
+          "Refined animations across the landing page and workspace — including spring tabs and toggles, tactile buttons, GPU-accelerated Genie modal transitions, and spring checkmark and FLIP status animations on task lists — while respecting reduced-motion preferences.",
+      },
+      {
+        category: "improved",
+        title: "Clickable dashboards, role-aware roadmaps & workspace polish",
+        description:
+          "Dashboard KPI cards, goals, and milestones now link straight to their views, roadmap editing controls adapt to workspace roles, team members can be removed directly from settings, and workspace pages load faster.",
+      },
+      {
+        category: "fixed",
+        title: "Notification preferences, board layout & accessibility",
+        description:
+          "Ensured in-app notification toggles and email digest settings are consistently respected, refined the 4-column Kanban grid and board toolbar fit, improved keyboard navigation on board cards, and added timezone-aware timestamps.",
+      },
+    ],
+  },
+  {
     id: "2026-12-task-tracking-and-ai-reliability",
     date: "2026-12-26",
     displayDate: "December 26, 2026",

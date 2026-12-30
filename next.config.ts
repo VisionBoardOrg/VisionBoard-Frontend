@@ -51,7 +51,15 @@ const nextConfig: NextConfig = {
   // Explicitly enable gzip/brotli compression — important when not behind a CDN
   compress: true,
   experimental: {
-    optimizePackageImports: ["lucide-react", "@tiptap/react", "@tiptap/starter-kit"],
+    optimizePackageImports: [
+      "lucide-react",
+      "@tiptap/react",
+      "@tiptap/starter-kit",
+      "motion",
+      "@dnd-kit/core",
+      "@dnd-kit/sortable",
+      "recharts",
+    ],
   },
   // instrumentation.js is enabled by default in Next.js 15+ — no flag needed.
   images: {

@@ -240,6 +240,7 @@ export async function POST(request: NextRequest) {
       take: 50,
     }),
     prisma.milestone.findMany({
+      relationLoadStrategy: "join",
       where: { goal: { workspaceId } },
       // Flat query across all goals — per-goal caps aren't possible in this
       // shape, so apply a defensive workspace-wide cap instead.
@@ -248,8 +249,9 @@ export async function POST(request: NextRequest) {
       take: 200,
     }),
     prisma.task.findMany({
+      relationLoadStrategy: "join",
       where: {
-        milestone: { goal: { workspaceId } },
+        workspaceId,
         status: "done",
         updatedAt: { gte: sevenDaysAgo },
       },
@@ -258,8 +260,9 @@ export async function POST(request: NextRequest) {
       take: 100,
     }),
     prisma.task.findMany({
+      relationLoadStrategy: "join",
       where: {
-        milestone: { goal: { workspaceId } },
+        workspaceId,
         status: "blocked",
       },
       select: { id: true, title: true, blockedReason: true, assignees: { select: { user: { select: { name: true } } } } },
@@ -267,8 +270,9 @@ export async function POST(request: NextRequest) {
       take: 100,
     }),
     prisma.task.findMany({
+      relationLoadStrategy: "join",
       where: {
-        milestone: { goal: { workspaceId } },
+        workspaceId,
         status: { in: ["in_progress", "in_review"] },
       },
       select: { id: true, title: true, status: true, assignees: { select: { user: { select: { name: true } } } } },

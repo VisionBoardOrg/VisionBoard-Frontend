@@ -44,6 +44,8 @@ import type {
 /* ─── Cache / inflight plumbing (reusable per-process maps) ───────────── */
 const CACHE_TTL_MS = 10 * 1000;
 const OVERVIEW_CACHE_TTL_MS = 20 * 1000;
+const TASKS_CACHE_TTL_MS = 15 * 1000;
+const BOARD_CACHE_TTL_MS = 15 * 1000;
 
 type SlimMember = WorkspaceMember & {
   workspace: Pick<Workspace, "id" | "name" | "ownerId"> & {
@@ -74,6 +76,45 @@ export interface WorkspaceOverviewData {
   myTasksTotal: number;
 }
 
+export interface WorkspaceTasksPageTask {
+  id: string;
+  title: string;
+  description: string | null;
+  status: string;
+  priority: string;
+  storyPoints: number | null;
+  dueDate: string | null;
+  blockedReason: string | null;
+  assignees: Array<{
+    userId: string;
+    role: string;
+    assignedById: string | null;
+    user: { id: string; name: string | null; image: string | null };
+    assignedBy: { id: string; name: string | null; image: string | null } | null;
+  }>;
+  milestone: {
+    id: string;
+    title: string;
+    goal: { id: string; title: string };
+  };
+}
+
+export interface WorkspaceTasksPageData {
+  tasks: WorkspaceTasksPageTask[];
+  milestones: Array<{
+    id: string;
+    title: string;
+    goalId: string;
+    goalTitle: string;
+  }>;
+  members: Array<{
+    id: string;
+    name: string | null;
+    email: string;
+    image: string | null;
+  }>;
+}
+
 type CacheEntry<T> = { v: T; ts: number };
 
 const globalForWsCache = globalThis as unknown as {
@@ -87,6 +128,10 @@ const globalForWsCache = globalThis as unknown as {
   wsCacheName?:               Map<string, CacheEntry<Pick<Workspace, "name"> | null>>;
   wsInflightOverview?:        Map<string, Promise<WorkspaceOverviewData | null>>;
   wsCacheOverview?:           Map<string, CacheEntry<WorkspaceOverviewData | null>>;
+  wsInflightTasksPage?:       Map<string, Promise<WorkspaceTasksPageData>>;
+  wsCacheTasksPage?:          Map<string, CacheEntry<WorkspaceTasksPageData>>;
+  wsInflightBoardPage?:       Map<string, Promise<WorkspaceBoardPageData>>;
+  wsCacheBoardPage?:          Map<string, CacheEntry<WorkspaceBoardPageData>>;
 };
 
 const inflightSlim: Map<string, Promise<SlimMember | null>> =
@@ -109,6 +154,14 @@ const inflightOverview: Map<string, Promise<WorkspaceOverviewData | null>> =
   (globalForWsCache.wsInflightOverview ??= new Map());
 const cacheOverview: Map<string, CacheEntry<WorkspaceOverviewData | null>> =
   (globalForWsCache.wsCacheOverview ??= new Map());
+const inflightTasksPage: Map<string, Promise<WorkspaceTasksPageData>> =
+  (globalForWsCache.wsInflightTasksPage ??= new Map());
+const cacheTasksPage: Map<string, CacheEntry<WorkspaceTasksPageData>> =
+  (globalForWsCache.wsCacheTasksPage ??= new Map());
+const inflightBoardPage: Map<string, Promise<WorkspaceBoardPageData>> =
+  (globalForWsCache.wsInflightBoardPage ??= new Map());
+const cacheBoardPage: Map<string, CacheEntry<WorkspaceBoardPageData>> =
+  (globalForWsCache.wsCacheBoardPage ??= new Map());
 
 function getCached<T>(
   map: Map<string, CacheEntry<T>>,
@@ -624,6 +677,288 @@ export const getWorkspaceOverviewData = cache(
   }
 );
 
+type RawTasksPageRow = {
+  tasks: WorkspaceTasksPageTask[] | null;
+  milestones: WorkspaceTasksPageData["milestones"] | null;
+  members: WorkspaceTasksPageData["members"] | null;
+};
+
+async function fetchWorkspaceTasksPageSingleQuery(
+  workspaceId: string,
+  taskLimit: number
+): Promise<WorkspaceTasksPageData> {
+  const rows = await prisma.$queryRaw<RawTasksPageRow[]>`
+    WITH task_rows AS (
+      SELECT
+        t."id",
+        t."title",
+        t."description",
+        t."status"::text AS "status",
+        t."priority"::text AS "priority",
+        t."storyPoints",
+        t."dueDate",
+        t."createdAt",
+        t."blockedReason",
+        json_build_object(
+          'id', m."id",
+          'title', m."title",
+          'goal', json_build_object(
+            'id', g."id",
+            'title', g."title"
+          )
+        ) AS "milestone",
+        COALESCE(
+          (
+            SELECT json_agg(
+              json_build_object(
+                'userId', ta."userId",
+                'role', ta."role"::text,
+                'assignedById', ta."assignedById",
+                'user', json_build_object(
+                  'id', u."id",
+                  'name', u."name",
+                  'image', u."image"
+                ),
+                'assignedBy', CASE WHEN ab."id" IS NOT NULL THEN
+                  json_build_object(
+                    'id', ab."id",
+                    'name', ab."name",
+                    'image', ab."image"
+                  )
+                ELSE NULL END
+              )
+            )
+            FROM "TaskAssignment" ta
+            INNER JOIN "User" u ON u."id" = ta."userId"
+            LEFT JOIN "User" ab ON ab."id" = ta."assignedById"
+            WHERE ta."taskId" = t."id"
+          ),
+          '[]'::json
+        ) AS "assignees"
+      FROM "Task" t
+      INNER JOIN "Milestone" m ON m."id" = t."milestoneId"
+      INNER JOIN "Goal" g ON g."id" = m."goalId"
+      WHERE t."workspaceId" = ${workspaceId}
+      ORDER BY t."dueDate" ASC NULLS LAST, t."createdAt" DESC
+      LIMIT ${taskLimit}
+    ),
+    milestone_rows AS (
+      SELECT
+        m."id",
+        m."title",
+        m."goalId",
+        g."title" AS "goalTitle",
+        m."order"
+      FROM "Milestone" m
+      INNER JOIN "Goal" g ON g."id" = m."goalId"
+      WHERE g."workspaceId" = ${workspaceId}
+      ORDER BY m."order" ASC
+      LIMIT 100
+    ),
+    member_rows AS (
+      SELECT
+        u."id",
+        u."name",
+        u."email",
+        u."image",
+        wm."joinedAt"
+      FROM "WorkspaceMember" wm
+      INNER JOIN "User" u ON u."id" = wm."userId"
+      WHERE wm."workspaceId" = ${workspaceId}
+      ORDER BY wm."joinedAt" ASC
+    )
+    SELECT
+      COALESCE(
+        (
+          SELECT json_agg(
+            json_build_object(
+              'id', tr."id",
+              'title', tr."title",
+              'description', tr."description",
+              'status', tr."status",
+              'priority', tr."priority",
+              'storyPoints', tr."storyPoints",
+              'dueDate', CASE WHEN tr."dueDate" IS NOT NULL
+                THEN to_char(tr."dueDate", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                ELSE NULL
+              END,
+              'blockedReason', tr."blockedReason",
+              'assignees', tr."assignees",
+              'milestone', tr."milestone"
+            )
+            ORDER BY tr."dueDate" ASC NULLS LAST, tr."createdAt" DESC
+          )
+          FROM task_rows tr
+        ),
+        '[]'::json
+      ) AS "tasks",
+      COALESCE(
+        (
+          SELECT json_agg(
+            json_build_object(
+              'id', mr."id",
+              'title', mr."title",
+              'goalId', mr."goalId",
+              'goalTitle', mr."goalTitle"
+            )
+            ORDER BY mr."order" ASC
+          )
+          FROM milestone_rows mr
+        ),
+        '[]'::json
+      ) AS "milestones",
+      COALESCE(
+        (
+          SELECT json_agg(
+            json_build_object(
+              'id', mbr."id",
+              'name', mbr."name",
+              'email', mbr."email",
+              'image', mbr."image"
+            )
+            ORDER BY mbr."joinedAt" ASC
+          )
+          FROM member_rows mbr
+        ),
+        '[]'::json
+      ) AS "members"
+  `;
+
+  const row = rows[0];
+  return {
+    tasks: row?.tasks ?? [],
+    milestones: row?.milestones ?? [],
+    members: row?.members ?? [],
+  };
+}
+
+/**
+ * Single-SQL-CTE loader for /workspace/[id]/tasks (tasks with assignees +
+ * milestone/goal, milestones dropdown options, and workspace members).
+ *
+ * Replaces 3 concurrent Prisma queries that fanned out into ~10 SQL round-trips
+ * under default relationLoadStrategy="query", preventing pool exhaustion against
+ * Supabase's Session-mode PgBouncer and /api/notifications.
+ */
+export const getWorkspaceTasksPageData = cache(
+  async (
+    workspaceId: string,
+    taskLimit: number = 200
+  ): Promise<WorkspaceTasksPageData> => {
+    const key = `tp:${workspaceId}:${taskLimit}`;
+    return dedupe(
+      key,
+      inflightTasksPage,
+      cacheTasksPage,
+      () => fetchWorkspaceTasksPageSingleQuery(workspaceId, taskLimit),
+      TASKS_CACHE_TTL_MS
+    );
+  }
+);
+
+async function fetchWorkspaceBoardPageData(workspaceId: string) {
+  const [boardItems, goals, milestones, members] = await Promise.all([
+    prisma.boardItem.findMany({
+      where: { workspaceId },
+      take: 500,
+      select: {
+        id: true,
+        workspaceId: true,
+        x: true,
+        y: true,
+        width: true,
+        height: true,
+        entityType: true,
+        color: true,
+        label: true,
+        linkedGoalId: true,
+        linkedMilestoneId: true,
+        linkedTaskId: true,
+      },
+    }),
+    prisma.goal.findMany({
+      where: { workspaceId },
+      select: {
+        id: true,
+        title: true,
+        objective: true,
+        status: true,
+        healthScore: true,
+        targetDate: true,
+        keyResults: true,
+      },
+      orderBy: { createdAt: "asc" },
+      take: 100,
+    }),
+    prisma.milestone.findMany({
+      relationLoadStrategy: "join",
+      where: { goal: { workspaceId } },
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        status: true,
+        targetDate: true,
+        startDate: true,
+        dependsOn: true,
+        order: true,
+        goalId: true,
+        tasks: {
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            priority: true,
+            storyPoints: true,
+            assignees: {
+              select: {
+                userId: true,
+                role: true,
+                assignedById: true,
+                assignedBy: { select: { id: true, name: true, image: true } },
+              },
+            },
+            dueDate: true,
+          },
+        },
+      },
+      orderBy: { order: "asc" },
+      take: 200,
+    }),
+    prisma.workspaceMember.findMany({
+      relationLoadStrategy: "join",
+      where: { workspaceId },
+      select: {
+        role: true,
+        user: { select: { id: true, name: true, email: true, image: true } },
+      },
+    }),
+  ]);
+
+  return { boardItems, goals, milestones, members };
+}
+
+export type WorkspaceBoardPageData = Awaited<
+  ReturnType<typeof fetchWorkspaceBoardPageData>
+>;
+
+/**
+ * Cached loader for /workspace/[id]/board with relationLoadStrategy="join",
+ * take caps on goals/milestones, 15s TTL, and in-flight deduplication.
+ */
+export const getWorkspaceBoardPageData = cache(
+  async (workspaceId: string): Promise<WorkspaceBoardPageData> => {
+    const key = `bp:${workspaceId}`;
+    return dedupe(
+      key,
+      inflightBoardPage,
+      cacheBoardPage,
+      () => fetchWorkspaceBoardPageData(workspaceId),
+      BOARD_CACHE_TTL_MS
+    );
+  }
+);
+
 /**
  * Evict cached workspace metadata/overview entries after mutations
  * (e.g. role updates, member changes, workspace renames).
@@ -635,9 +970,14 @@ export function invalidateWorkspaceDataCache(params: {
   const { workspaceId, userId } = params;
   if (workspaceId) {
     cacheName.delete(`wn:${workspaceId}`);
+    cacheBoardPage.delete(`bp:${workspaceId}`);
     const ovPrefix = `ov:${workspaceId}:`;
     for (const k of Array.from(cacheOverview.keys())) {
       if (k.startsWith(ovPrefix)) cacheOverview.delete(k);
+    }
+    const tpPrefix = `tp:${workspaceId}:`;
+    for (const k of Array.from(cacheTasksPage.keys())) {
+      if (k.startsWith(tpPrefix)) cacheTasksPage.delete(k);
     }
     const smPrefix = `sm:${workspaceId}:`;
     for (const k of Array.from(cacheSlim.keys())) {

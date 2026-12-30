@@ -4,6 +4,8 @@ import { useState, useMemo, useEffect, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import { AnimatePresence, LayoutGroup, motion } from "motion/react";
+import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING } from "@/lib/motion";
 import {
   CheckCircle2,
   Circle,
@@ -121,6 +123,7 @@ interface Props {
   initialGoalId?: string | null;
   initialOverdueOnly?: boolean;
   initialScope?: "my" | "all";
+  initialOpenNew?: boolean;
   truncated?: boolean;
 }
 
@@ -136,6 +139,7 @@ export function TasksFilteredList({
   initialGoalId = null,
   initialOverdueOnly = false,
   initialScope,
+  initialOpenNew = false,
   truncated = false,
 }: Props) {
   const router = useRouter();
@@ -172,8 +176,114 @@ export function TasksFilteredList({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkUpdating, setBulkUpdating] = useState(false);
 
+  // Tasks playing the brief spring checkmark + strikethrough beat right before FLIP-moving to Done
+  const [pendingDoneIds, setPendingDoneIds] = useState<Set<string>>(new Set());
+  const completionTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  useEffect(() => {
+    const timers = completionTimersRef.current;
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
+
+  /**
+   * Coordinates status transitions with spring checkmark + strikethrough beat
+   * before FLIP-moving the task into its destination status section.
+   */
+  function scheduleTaskStatusMove(
+    taskId: string,
+    nextStatus: TaskStatus,
+    nextBlockedReason: string | null
+  ) {
+    const existingTimer = completionTimersRef.current.get(taskId);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      completionTimersRef.current.delete(taskId);
+    }
+
+    if (nextStatus === "done") {
+      // Play spring checkmark + strikethrough sweep in place first, then FLIP-move to Completed
+      setPendingDoneIds((prev) => {
+        const next = new Set(prev);
+        next.add(taskId);
+        return next;
+      });
+      const timer = setTimeout(() => {
+        completionTimersRef.current.delete(taskId);
+        setPendingDoneIds((prev) => {
+          if (!prev.has(taskId)) return prev;
+          const next = new Set(prev);
+          next.delete(taskId);
+          return next;
+        });
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === taskId
+              ? { ...t, status: nextStatus, blockedReason: nextBlockedReason }
+              : t
+          )
+        );
+      }, 260);
+      completionTimersRef.current.set(taskId, timer);
+      return;
+    }
+
+    setPendingDoneIds((prev) => {
+      if (!prev.has(taskId)) return prev;
+      const next = new Set(prev);
+      next.delete(taskId);
+      return next;
+    });
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === taskId
+          ? { ...t, status: nextStatus, blockedReason: nextBlockedReason }
+          : t
+      )
+    );
+  }
+
+  async function handleQuickToggleComplete(task: TaskData) {
+    const isCurrentlyDone = task.status === "done" || pendingDoneIds.has(task.id);
+    const prevStatus = task.status as TaskStatus;
+    const prevReason = task.blockedReason ?? null;
+    const nextStatus: TaskStatus = isCurrentlyDone ? "todo" : "done";
+
+    scheduleTaskStatusMove(task.id, nextStatus, null);
+
+    try {
+      const res = await fetch(`/api/tasks/${task.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus, blockedReason: null }),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        scheduleTaskStatusMove(task.id, prevStatus, prevReason);
+        toast({
+          type: "error",
+          title: "Could not update task status",
+          description: errData.error ?? "Status change failed and was reverted.",
+        });
+        return;
+      }
+
+      router.refresh();
+    } catch {
+      scheduleTaskStatusMove(task.id, prevStatus, prevReason);
+      toast({
+        type: "error",
+        title: "Connection error",
+        description: "Could not reach the server. Status change was reverted.",
+      });
+    }
+  }
+
   // Quick new task form state
-  const [showNewTaskForm, setShowNewTaskForm] = useState(false);
+  const [showNewTaskForm, setShowNewTaskForm] = useState(initialOpenNew);
   const [newTitle, setNewTitle] = useState("");
   const [newMilestoneId, setNewMilestoneId] = useState(
     initialMilestoneId || milestones[0]?.id || ""
@@ -182,6 +292,12 @@ export function TasksFilteredList({
   const [newDueDate, setNewDueDate] = useState("");
   const [assignToMe, setAssignToMe] = useState(true);
   const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    if (initialOpenNew) {
+      setShowNewTaskForm(true);
+    }
+  }, [initialOpenNew]);
 
   const highlightedRef = useRef<HTMLDivElement>(null);
   const filterTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -539,7 +655,7 @@ export function TasksFilteredList({
       )}
 
       {/* Controls Row: Scope toggle, Search, Filters, Sort, New Task */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+      <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           {/* My Tasks / All Tasks segmented toggle */}
           <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-border">
@@ -711,7 +827,7 @@ export function TasksFilteredList({
               Clear filters
             </button>
           )}
-          {milestones.length > 0 && (
+          {milestones.length > 0 ? (
             <button
               type="button"
               onClick={() => setShowNewTaskForm((v) => !v)}
@@ -720,6 +836,14 @@ export function TasksFilteredList({
               <Plus size={14} aria-hidden="true" />
               New Task
             </button>
+          ) : (
+            <Link
+              href={`/workspace/${workspaceId}/goals?new=1`}
+              className="inline-flex items-center gap-1.5 border border-blue/30 bg-blue-faint text-blue text-xs font-semibold px-3.5 py-2 rounded-xl hover:bg-blue hover:text-white transition-colors"
+            >
+              <Plus size={14} aria-hidden="true" />
+              Create Goal &amp; Milestone
+            </Link>
           )}
         </div>
       </div>
@@ -752,6 +876,41 @@ export function TasksFilteredList({
               className="px-2 py-1 text-slate hover:text-ink cursor-pointer"
             >
               Clear
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Helpful CTA when trying to create a task with zero milestones */}
+      {showNewTaskForm && milestones.length === 0 && (
+        <div className="bg-white rounded-2xl border border-blue/30 shadow-sm p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate">Create a Milestone First</h2>
+            <p className="text-xs text-slate mt-1">
+              Tasks belong to a milestone. Add a goal and milestone to start creating tasks in this workspace.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              href={`/workspace/${workspaceId}/goals?new=1`}
+              className="inline-flex items-center gap-1.5 bg-blue text-white text-xs font-semibold px-3.5 py-2 rounded-xl hover:bg-blue-mid transition-colors"
+            >
+              <Plus size={13} aria-hidden="true" />
+              New Goal
+            </Link>
+            <Link
+              href={`/workspace/${workspaceId}/roadmap?new=1`}
+              className="inline-flex items-center gap-1.5 border border-border bg-white text-ink text-xs font-semibold px-3 py-2 rounded-xl hover:bg-offwhite transition-colors"
+            >
+              New Milestone
+            </Link>
+            <button
+              type="button"
+              aria-label="Dismiss notice"
+              onClick={() => setShowNewTaskForm(false)}
+              className="text-muted hover:text-ink p-1 rounded-lg cursor-pointer"
+            >
+              <X size={14} aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -865,6 +1024,7 @@ export function TasksFilteredList({
               ref={(el) => { filterTabRefs.current[idx] = el; }}
               type="button"
               role="tab"
+              data-pill-tab=""
               aria-selected={isActive}
               aria-controls="tasks-tabpanel"
               tabIndex={isActive ? 0 : -1}
@@ -873,16 +1033,24 @@ export function TasksFilteredList({
                 filterTabRefs.current[idx]?.scrollIntoView({ block: "nearest", inline: "nearest" });
               }}
               onKeyDown={(e) => handleFilterTabKeyDown(e, idx)}
-              className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border whitespace-nowrap transition-colors cursor-pointer
+              className={`relative inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border whitespace-nowrap transition-colors cursor-pointer
                 ${
                   isActive
-                    ? "bg-blue text-white border-blue shadow-sm"
+                    ? "text-white border-transparent"
                     : "bg-white text-slate border-border hover:border-blue/40 hover:text-ink"
                 }`}
             >
-              {label}
+              {isActive && (
+                <motion.span
+                  layoutId="tasks-filter-active-pill"
+                  transition={MOTION_SPRING.snappy}
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-full bg-blue shadow-sm"
+                />
+              )}
+              <span className="relative z-10">{label}</span>
               <span
-                className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full min-w-[18px] text-center
+                className={`relative z-10 text-[10px] font-bold px-1.5 py-0.5 rounded-full min-w-[18px] text-center
                   ${isActive ? "bg-white/20 text-white" : "bg-slate-100 text-slate-500"}`}
               >
                 {count}
@@ -895,7 +1063,13 @@ export function TasksFilteredList({
       {/* Tasks Tabpanel */}
       <div id="tasks-tabpanel" role="tabpanel" aria-labelledby={`tasks-tab-${activeFilter}`}>
         {filtered.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-border p-10 text-center">
+          <motion.div
+            key={`empty-${activeFilter}-${scope}`}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
+            className="bg-white rounded-2xl border border-border p-10 text-center"
+          >
             <ListTodo size={36} className="text-muted mx-auto mb-3" aria-hidden="true" />
             <h3 className="font-semibold text-ink text-sm">
               {hasActiveFilters
@@ -938,130 +1112,245 @@ export function TasksFilteredList({
                 Open Board
               </Link>
             </div>
-          </div>
+          </motion.div>
         ) : (
-          <div className="space-y-6">
-            {STATUS_ORDER.map((status) => {
-              const group = grouped[status];
-              if (group.length === 0) return null;
-              const meta = STATUS_META[status];
+          <LayoutGroup id="tasks-status-groups">
+            <div key={`list-${activeFilter}-${scope}`} className="space-y-6">
+              {STATUS_ORDER.map((status, groupIdx) => {
+                const group = grouped[status];
+                if (group.length === 0) return null;
+                const meta = STATUS_META[status];
+                const priorCount = STATUS_ORDER.slice(0, groupIdx).reduce(
+                  (sum, prevStatus) => sum + grouped[prevStatus].length,
+                  0
+                );
 
-              return (
-                <section key={status}>
-                  <div className="flex items-center gap-2 mb-3">
-                    {meta.icon}
-                    <h2 className="text-sm font-semibold text-ink">{meta.label}</h2>
-                    <span className="text-xs text-muted">({group.length})</span>
-                  </div>
+                return (
+                  <motion.section
+                    key={status}
+                    layout="position"
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      opacity: {
+                        duration: MOTION_DURATION.base,
+                        delay: Math.min(groupIdx, 4) * 0.04,
+                        ease: MOTION_EASE.out,
+                      },
+                      y: {
+                        duration: MOTION_DURATION.base,
+                        delay: Math.min(groupIdx, 4) * 0.04,
+                        ease: MOTION_EASE.out,
+                      },
+                      layout: MOTION_SPRING.gentle,
+                    }}
+                  >
+                    <div className="flex items-center gap-2 mb-3">
+                      {meta.icon}
+                      <h2 className="text-sm font-semibold text-ink">{meta.label}</h2>
+                      <span className="text-xs text-muted">({group.length})</span>
+                    </div>
 
-                  <div className="space-y-2">
-                    {group.map((task) => {
-                      const pm = PRIORITY_META[task.priority] ?? PRIORITY_META.medium;
-                      const isHighlighted = highlightedTaskId === task.id;
-                      const isSelected = selectedIds.has(task.id);
+                    <div className="space-y-2">
+                      <AnimatePresence mode="popLayout" initial={false}>
+                        {group.map((task, idx) => {
+                          const staggerIndex = priorCount + idx;
+                          const pm = PRIORITY_META[task.priority] ?? PRIORITY_META.medium;
+                          const isHighlighted = highlightedTaskId === task.id;
+                          const isSelected = selectedIds.has(task.id);
+                          const isVisuallyDone =
+                            task.status === "done" || pendingDoneIds.has(task.id);
 
-                      let dueState: "overdue" | "today" | "upcoming" = "upcoming";
-                      if (task.dueDate && task.status !== "done" && todayStartMs !== null) {
-                        const due = new Date(task.dueDate);
-                        if (!isNaN(due.getTime())) {
-                          const dueDayStart = new Date(
-                            due.getUTCFullYear(),
-                            due.getUTCMonth(),
-                            due.getUTCDate()
-                          ).getTime();
-                          if (dueDayStart < todayStartMs) {
-                            dueState = "overdue";
-                          } else if (dueDayStart === todayStartMs) {
-                            dueState = "today";
-                          }
-                        }
-                      }
-
-                      // Assigner attribution for current user (or first assigner)
-                      const myAssignment = task.assignees?.find((a) => a.userId === currentUserId);
-                      const assignerName =
-                        myAssignment?.assignedBy?.name ??
-                        task.assignees?.find((a) => a.assignedBy?.name)?.assignedBy?.name ??
-                        null;
-
-                      return (
-                        <div
-                          key={task.id}
-                          ref={isHighlighted ? highlightedRef : undefined}
-                          onClick={(e) => {
-                            const target = e.target as HTMLElement;
-                            if (target.closest("button, a, input, select, [role='listbox'], [role='menu']")) {
-                              return;
+                          let dueState: "overdue" | "today" | "upcoming" = "upcoming";
+                          if (task.dueDate && task.status !== "done" && todayStartMs !== null) {
+                            const due = new Date(task.dueDate);
+                            if (!isNaN(due.getTime())) {
+                              const dueDayStart = new Date(
+                                due.getUTCFullYear(),
+                                due.getUTCMonth(),
+                                due.getUTCDate()
+                              ).getTime();
+                              if (dueDayStart < todayStartMs) {
+                                dueState = "overdue";
+                              } else if (dueDayStart === todayStartMs) {
+                                dueState = "today";
+                              }
                             }
-                            setEditingTaskId(task.id);
-                          }}
-                          className={`bg-white rounded-2xl border px-4 sm:px-5 py-4 flex items-start gap-3 transition-colors cursor-pointer ${
-                            isHighlighted
-                              ? "border-blue ring-2 ring-blue/25 bg-blue-faint/20"
-                              : isSelected
-                              ? "border-blue bg-blue-faint/10"
-                              : "border-border hover:border-blue/35"
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => toggleTaskSelection(task.id)}
-                            aria-label={`Select ${task.title}`}
-                            className="mt-1 rounded border-border text-blue focus:ring-blue/30 cursor-pointer shrink-0"
-                          />
+                          }
 
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-start justify-between gap-3">
-                              <button
+                          // Assigner attribution for current user (or first assigner)
+                          const myAssignment = task.assignees?.find((a) => a.userId === currentUserId);
+                          const assignerName =
+                            myAssignment?.assignedBy?.name ??
+                            task.assignees?.find((a) => a.assignedBy?.name)?.assignedBy?.name ??
+                            null;
+
+                          return (
+                            <motion.div
+                              key={task.id}
+                              layout
+                              layoutId={`task-card-${task.id}`}
+                              initial={{ opacity: 0, y: 12 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              exit={{
+                                opacity: 0,
+                                scale: 0.96,
+                                y: -6,
+                                transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.exit },
+                              }}
+                              transition={{
+                                opacity: {
+                                  duration: MOTION_DURATION.base,
+                                  delay: Math.min(staggerIndex, 14) * 0.035,
+                                  ease: MOTION_EASE.out,
+                                },
+                                y: {
+                                  duration: 0.28,
+                                  delay: Math.min(staggerIndex, 14) * 0.035,
+                                  ease: MOTION_EASE.out,
+                                },
+                                layout: MOTION_SPRING.gentle,
+                              }}
+                              ref={isHighlighted ? highlightedRef : undefined}
+                              onClick={(e) => {
+                                const target = e.target as HTMLElement;
+                                if (target.closest("button, a, input, select, [role='listbox'], [role='menu']")) {
+                                  return;
+                                }
+                                setEditingTaskId(task.id);
+                              }}
+                              className={`bg-white rounded-2xl border px-4 sm:px-5 py-4 flex items-start gap-3 transition-colors cursor-pointer ${
+                                isHighlighted
+                                  ? "border-blue ring-2 ring-blue/25 bg-blue-faint/20"
+                                  : isSelected
+                                  ? "border-blue bg-blue-faint/10"
+                                  : "border-border hover:border-blue/35"
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => toggleTaskSelection(task.id)}
+                                aria-label={`Select ${task.title}`}
+                                className="mt-1 rounded border-border text-blue focus:ring-blue/30 cursor-pointer shrink-0"
+                              />
+
+                              {/* Spring Checkmark Quick-Complete Toggle */}
+                              <motion.button
                                 type="button"
-                                onClick={() => setEditingTaskId(task.id)}
-                                className={`text-left text-sm font-medium leading-snug hover:text-blue transition-colors group inline-flex items-center gap-1.5 cursor-pointer ${
-                                  task.status === "done" ? "line-through text-muted" : "text-ink"
+                                onClick={() => void handleQuickToggleComplete(task)}
+                                aria-label={
+                                  isVisuallyDone
+                                    ? `Mark "${task.title}" as incomplete`
+                                    : `Mark "${task.title}" as complete`
+                                }
+                                aria-pressed={isVisuallyDone}
+                                whileTap={{ scale: 0.86 }}
+                                animate={
+                                  isVisuallyDone
+                                    ? { scale: [0.85, 1.15, 1] }
+                                    : { scale: 1 }
+                                }
+                                transition={MOTION_SPRING.snappy}
+                                className={`relative mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                                  isVisuallyDone
+                                    ? "bg-emerald-500 border-emerald-500 text-white shadow-xs"
+                                    : "bg-white border-slate-300 hover:border-emerald-500 text-transparent"
                                 }`}
                               >
-                                <span>{task.title}</span>
-                                <Pencil
-                                  size={11}
+                                <AnimatePresence>
+                                  {isVisuallyDone && (
+                                    <motion.span
+                                      key="pulse"
+                                      initial={{ scale: 0.7, opacity: 0.6 }}
+                                      animate={{ scale: 1.55, opacity: 0 }}
+                                      exit={{ opacity: 0 }}
+                                      transition={{ duration: 0.36, ease: MOTION_EASE.out }}
+                                      aria-hidden="true"
+                                      className="absolute inset-0 rounded-full border-2 border-emerald-400 pointer-events-none"
+                                    />
+                                  )}
+                                </AnimatePresence>
+                                <svg
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth={3}
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  className="w-3 h-3"
                                   aria-hidden="true"
-                                  className="text-muted opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
-                                />
-                              </button>
-                              <div className={`flex items-center gap-1 text-xs shrink-0 ${pm.color}`}>
-                                {pm.icon}
-                                <span className="hidden sm:inline">{pm.label}</span>
-                              </div>
-                            </div>
+                                >
+                                  <motion.path
+                                    d="M5 12.5l4.2 4.2L19 7"
+                                    initial={false}
+                                    animate={{
+                                      pathLength: isVisuallyDone ? 1 : 0,
+                                      opacity: isVisuallyDone ? 1 : 0,
+                                    }}
+                                    transition={MOTION_SPRING.snappy}
+                                  />
+                                </svg>
+                              </motion.button>
 
-                            {task.description && (
-                              <p className="mt-1 text-xs text-slate line-clamp-1">
-                                {task.description}
-                              </p>
-                            )}
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-start justify-between gap-3">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingTaskId(task.id)}
+                                    className={`text-left text-sm font-medium leading-snug hover:text-blue transition-colors group inline-flex items-center gap-1.5 cursor-pointer ${
+                                      isVisuallyDone ? "text-muted" : "text-ink"
+                                    }`}
+                                  >
+                                    <span className="relative inline-block">
+                                      <span>{task.title}</span>
+                                      <motion.span
+                                        aria-hidden="true"
+                                        initial={false}
+                                        animate={{ scaleX: isVisuallyDone ? 1 : 0 }}
+                                        transition={{
+                                          duration: 0.24,
+                                          ease: MOTION_EASE.out,
+                                        }}
+                                        style={{ transformOrigin: "left center" }}
+                                        className="absolute left-0 right-0 top-1/2 h-[1.5px] -translate-y-1/2 bg-muted/85 rounded-full pointer-events-none"
+                                      />
+                                    </span>
+                                    <Pencil
+                                      size={11}
+                                      aria-hidden="true"
+                                      className="text-muted opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                                    />
+                                  </button>
+                                  <div className={`flex items-center gap-1 text-xs shrink-0 ${pm.color}`}>
+                                    {pm.icon}
+                                    <span className="hidden sm:inline">{pm.label}</span>
+                                  </div>
+                                </div>
 
-                            {/* Blocked reason */}
-                            {task.status === "blocked" && task.blockedReason && (
-                              <div className="mt-2 flex items-start gap-1.5 bg-red-50 border border-red-100 rounded-lg px-3 py-2 text-xs text-danger">
-                                <AlertTriangle size={11} className="mt-0.5 shrink-0" aria-hidden="true" />
-                                <span className="leading-relaxed">{task.blockedReason}</span>
-                              </div>
-                            )}
+                                {task.description && (
+                                  <p className="mt-1 text-xs text-slate line-clamp-1">
+                                    {task.description}
+                                  </p>
+                                )}
 
-                            <div className="flex items-center gap-2.5 mt-2.5 flex-wrap text-xs text-muted">
-                              <TaskStatusDropdown
-                                taskId={task.id}
-                                initialStatus={task.status as TaskStatus}
-                                initialBlockedReason={task.blockedReason}
-                                onStatusUpdated={(nextStatus, nextBlockedReason) => {
-                                  setTasks((prev) =>
-                                    prev.map((t) =>
-                                      t.id === task.id
-                                        ? { ...t, status: nextStatus, blockedReason: nextBlockedReason }
-                                        : t
-                                    )
-                                  );
-                                }}
-                              />
+                                {/* Blocked reason */}
+                                {task.status === "blocked" && task.blockedReason && (
+                                  <div className="mt-2 flex items-start gap-1.5 bg-red-50 border border-red-100 rounded-lg px-3 py-2 text-xs text-danger">
+                                    <AlertTriangle size={11} className="mt-0.5 shrink-0" aria-hidden="true" />
+                                    <span className="leading-relaxed">{task.blockedReason}</span>
+                                  </div>
+                                )}
+
+                                <div className="flex items-center gap-2.5 mt-2.5 flex-wrap text-xs text-muted">
+                                  <TaskStatusDropdown
+                                    taskId={task.id}
+                                    initialStatus={task.status as TaskStatus}
+                                    initialBlockedReason={task.blockedReason}
+                                    onStatusUpdated={(nextStatus, nextBlockedReason) => {
+                                      scheduleTaskStatusMove(task.id, nextStatus, nextBlockedReason);
+                                    }}
+                                  />
 
                               <Link
                                 href={`/workspace/${workspaceId}/goals/${task.milestone.goal.id}`}
@@ -1158,14 +1447,16 @@ export function TasksFilteredList({
                               )}
                             </div>
                           </div>
-                        </div>
+                        </motion.div>
                       );
                     })}
-                  </div>
-                </section>
-              );
-            })}
-          </div>
+                      </AnimatePresence>
+                    </div>
+                  </motion.section>
+                );
+              })}
+            </div>
+          </LayoutGroup>
         )}
       </div>
 

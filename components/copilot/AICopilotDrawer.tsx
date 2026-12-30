@@ -25,6 +25,9 @@ import {
   AlertCircle,
   Square,
   MessageSquarePlus,
+  History,
+  Trash2,
+  MessageSquare,
 } from "lucide-react";
 import { CitationBadge } from "./CitationBadge";
 import { MarkdownContent } from "./MarkdownContent";
@@ -34,6 +37,8 @@ import type { TaskAssigneeSimple } from "@/types/board";
 import { useBoardStore } from "@/store/board-store";
 import { useModalA11y } from "@/hooks/useModalA11y";
 import { useClipboard } from "@/hooks/useClipboard";
+import { AnimatePresence, motion } from "motion/react";
+import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING } from "@/lib/motion";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
@@ -62,6 +67,14 @@ interface Message {
   }>;
   boardActions?: ExecutedBoardAction[];
   createdAt?: string;
+}
+
+interface ConversationSummary {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  _count?: { messages: number };
 }
 
 interface IndexStats {
@@ -365,6 +378,13 @@ export function AICopilotDrawer({
   const [feedbackByMsg, setFeedbackByMsg] = useState<Record<string, "up" | "down">>({});
   const [chatError, setChatError] = useState<TabError | null>(null);
 
+  // Conversation History State
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [conversationsLoading, setConversationsLoading] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [loadingConversationId, setLoadingConversationId] = useState<string | null>(null);
+  const [deletingConversationId, setDeletingConversationId] = useState<string | null>(null);
+
   // Executive Summary State
   const [execSummary, setExecSummary] = useState<string>("");
   const [execLoading, setExecLoading] = useState(false);
@@ -480,8 +500,117 @@ export function AICopilotDrawer({
     setConversationId(undefined);
     setChatError(null);
     setFeedbackByMsg({});
+    setShowHistory(false);
     shouldAutoScrollRef.current = true;
     inputRef.current?.focus();
+  };
+
+  // Fetch recent conversation history for this workspace
+  const fetchConversations = useCallback(async () => {
+    setConversationsLoading(true);
+    try {
+      const res = await fetch(
+        `/api/ai/copilot/conversations?workspaceId=${encodeURIComponent(workspaceId)}`
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setConversations(Array.isArray(data.conversations) ? data.conversations : []);
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      setConversationsLoading(false);
+    }
+  }, [workspaceId]);
+
+  // Resume a past conversation
+  const handleSelectConversation = async (id: string) => {
+    if (loadingConversationId) return;
+    chatAbortRef.current?.abort();
+    chatAbortRef.current = null;
+    setIsStreaming(false);
+    setLoadingConversationId(id);
+    setChatError(null);
+    try {
+      const res = await fetch(
+        `/api/ai/copilot/conversations?workspaceId=${encodeURIComponent(workspaceId)}&id=${encodeURIComponent(id)}`
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.conversation) {
+        setChatError({ message: data.error || "Failed to load conversation." });
+        return;
+      }
+      const rawMessages = Array.isArray(data.conversation.messages)
+        ? data.conversation.messages
+        : [];
+      const loadedMessages: Message[] = rawMessages
+        .filter((m: { role?: string }) => m.role === "user" || m.role === "assistant")
+        .map(
+          (m: {
+            id: string;
+            role: "user" | "assistant";
+            content: string;
+            citations?: Message["citations"];
+            createdAt?: string;
+          }) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            citations: Array.isArray(m.citations) ? m.citations : undefined,
+            createdAt: m.createdAt,
+          })
+        );
+      setConversationId(data.conversation.id);
+      setMessages(loadedMessages);
+      setFeedbackByMsg({});
+      setShowHistory(false);
+      shouldAutoScrollRef.current = true;
+    } catch {
+      setChatError({ message: "Network error while loading conversation." });
+    } finally {
+      setLoadingConversationId(null);
+    }
+  };
+
+  // Delete a past conversation
+  const handleDeleteConversation = async (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (deletingConversationId) return;
+    setDeletingConversationId(id);
+    try {
+      const res = await fetch(
+        `/api/ai/copilot/conversations?id=${encodeURIComponent(id)}`,
+        { method: "DELETE" }
+      );
+      if (res.ok) {
+        setConversations((prev) => prev.filter((c) => c.id !== id));
+        if (conversationId === id) {
+          handleNewChat();
+        }
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      setDeletingConversationId(null);
+    }
+  };
+
+  // Persist thumbs-up / thumbs-down feedback on assistant responses
+  const handleFeedback = async (msgId: string, rating: "up" | "down") => {
+    setFeedbackByMsg((prev) => ({ ...prev, [msgId]: rating }));
+    try {
+      await fetch("/api/ai/copilot/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspaceId,
+          messageId: msgId,
+          accepted: rating === "up",
+        }),
+      });
+    } catch {
+      // Keep optimistic state on transient network failure
+    }
   };
 
   // Fetch index stats when drawer opens or knowledge tab is clicked
@@ -509,8 +638,9 @@ export function AICopilotDrawer({
   useEffect(() => {
     if (isOpen) {
       fetchIndexStats();
+      fetchConversations();
     }
-  }, [isOpen, fetchIndexStats]);
+  }, [isOpen, fetchIndexStats, fetchConversations]);
 
   // Re-index Workspace Knowledge
   const handleSyncKnowledge = async () => {
@@ -670,6 +800,7 @@ export function AICopilotDrawer({
                 applyBoardActionsDeduped(activeBoardActions);
               } else if (data.type === "done") {
                 if (data.conversationId) setConversationId(data.conversationId);
+                void fetchConversations();
                 if (data.boardActions && data.boardActions.length > 0) {
                   activeBoardActions = data.boardActions;
                   setMessages((prev) =>
@@ -1012,30 +1143,44 @@ export function AICopilotDrawer({
   return (
     <>
       {/* ── Floating Launcher Button (only rendered when parent doesn't host a header button) ── */}
-      {showFloatingTrigger && !isOpen && (
-        <button
-          onClick={handleOpen}
-          className="fixed bottom-6 right-6 z-40 flex items-center gap-2.5 px-4 py-3 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-full shadow-lg hover:shadow-xl hover:scale-105 active:scale-95 transition-all duration-200 cursor-pointer group"
-          title={`Open AI Copilot (${isMac ? "⌘J" : "Ctrl+J"})`}
-        >
-          <div className="relative">
-            <Sparkles size={18} className="animate-pulse" aria-hidden="true" />
-            <span className="absolute -top-1 -right-1 w-2 h-2 bg-emerald-400 rounded-full ring-2 ring-blue-600" />
-          </div>
-          <span className="text-xs font-semibold tracking-wide">AI Copilot</span>
-          <span className="text-[10px] bg-white/20 px-1.5 py-0.5 rounded font-mono hidden sm:inline">
-            {isMac ? "⌘J" : "Ctrl+J"}
-          </span>
-        </button>
-      )}
+      <AnimatePresence>
+        {showFloatingTrigger && !isOpen && (
+          <motion.button
+            initial={{ opacity: 0, scale: 0.9, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.9, y: 8 }}
+            whileHover={{ scale: 1.04 }}
+            whileTap={{ scale: 0.96 }}
+            transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
+            onClick={handleOpen}
+            className="fixed bottom-6 right-6 z-40 flex items-center gap-2.5 px-4 py-3 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-full shadow-lg hover:shadow-xl cursor-pointer group"
+            title={`Open AI Copilot (${isMac ? "⌘J" : "Ctrl+J"})`}
+          >
+            <div className="relative">
+              <Sparkles size={18} className="animate-pulse" aria-hidden="true" />
+              <span className="absolute -top-1 -right-1 w-2 h-2 bg-emerald-400 rounded-full ring-2 ring-blue-600" />
+            </div>
+            <span className="text-xs font-semibold tracking-wide">AI Copilot</span>
+            <span className="text-[10px] bg-white/20 px-1.5 py-0.5 rounded font-mono hidden sm:inline">
+              {isMac ? "⌘J" : "Ctrl+J"}
+            </span>
+          </motion.button>
+        )}
+      </AnimatePresence>
 
       {/* ── Backdrop for mobile ── */}
-      {isOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/30 backdrop-blur-xs md:hidden"
-          onClick={handleClose}
-        />
-      )}
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
+            className="fixed inset-0 z-40 bg-black/30 backdrop-blur-xs md:hidden"
+            onClick={handleClose}
+          />
+        )}
+      </AnimatePresence>
 
       {/* ── Slide-Over Drawer (non-modal on desktop per dialog Rule 2) ── */}
       <div
@@ -1044,7 +1189,7 @@ export function AICopilotDrawer({
         aria-label="AI Copilot"
         aria-hidden={!isOpen}
         inert={!isOpen}
-        className={`fixed top-0 right-0 bottom-0 z-50 w-full sm:w-[460px] md:w-[500px] bg-white border-l border-border shadow-2xl flex flex-col transform transition-transform duration-300 ease-in-out ${
+        className={`fixed top-0 right-0 bottom-0 z-50 w-full sm:w-[460px] md:w-[500px] bg-white border-l border-border shadow-2xl flex flex-col transform transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
           isOpen ? "translate-x-0" : "translate-x-full"
         }`}
       >
@@ -1080,16 +1225,46 @@ export function AICopilotDrawer({
           </div>
 
           <div className="flex items-center gap-1.5">
-            {activeTab === "chat" && messages.length > 0 && (
-              <button
-                type="button"
-                onClick={handleNewChat}
-                className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-slate hover:text-blue hover:bg-blue-50/70 transition-colors cursor-pointer"
-                title="Start a new chat conversation"
-              >
-                <MessageSquarePlus size={14} aria-hidden="true" />
-                <span className="hidden sm:inline">New Chat</span>
-              </button>
+            {activeTab === "chat" && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowHistory((prev) => {
+                      const next = !prev;
+                      if (next) void fetchConversations();
+                      return next;
+                    });
+                  }}
+                  aria-expanded={showHistory}
+                  aria-label="Toggle chat history"
+                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                    showHistory
+                      ? "bg-blue-100 text-blue"
+                      : "text-slate hover:text-blue hover:bg-blue-50/70"
+                  }`}
+                  title="Past conversations"
+                >
+                  <History size={14} aria-hidden="true" />
+                  <span className="hidden sm:inline">History</span>
+                  {conversations.length > 0 && (
+                    <span className="text-[10px] bg-blue/10 text-blue px-1 rounded-full tabular-nums">
+                      {conversations.length}
+                    </span>
+                  )}
+                </button>
+                {(messages.length > 0 || conversationId || showHistory) && (
+                  <button
+                    type="button"
+                    onClick={handleNewChat}
+                    className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-slate hover:text-blue hover:bg-blue-50/70 transition-colors cursor-pointer"
+                    title="Start a new chat conversation"
+                  >
+                    <MessageSquarePlus size={14} aria-hidden="true" />
+                    <span className="hidden sm:inline">New Chat</span>
+                  </button>
+                )}
+              </>
             )}
             <button
               type="button"
@@ -1110,91 +1285,45 @@ export function AICopilotDrawer({
             aria-label="Copilot tools"
             className="grid grid-cols-5 gap-1"
           >
-            <button
-              ref={(el) => { copilotTabRefs.current[0] = el; }}
-              id="copilot-tab-chat"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "chat"}
-              tabIndex={activeTab === "chat" ? 0 : -1}
-              onClick={() => selectCopilotTab("chat", 0)}
-              onKeyDown={(e) => handleCopilotTabKeyDown(e, 0)}
-              className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
-                activeTab === "chat"
-                  ? "bg-blue text-white shadow-xs"
-                  : "text-slate hover:text-ink hover:bg-slate-200/60"
-              }`}
-            >
-              <Bot size={12} aria-hidden="true" /> Chat
-            </button>
-            <button
-              ref={(el) => { copilotTabRefs.current[1] = el; }}
-              id="copilot-tab-executive"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "executive"}
-              tabIndex={activeTab === "executive" ? 0 : -1}
-              onClick={() => selectCopilotTab("executive", 1)}
-              onKeyDown={(e) => handleCopilotTabKeyDown(e, 1)}
-              className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
-                activeTab === "executive"
-                  ? "bg-blue text-white shadow-xs"
-                  : "text-slate hover:text-ink hover:bg-slate-200/60"
-              }`}
-            >
-              <TrendingUp size={12} aria-hidden="true" /> Brief
-            </button>
-            <button
-              ref={(el) => { copilotTabRefs.current[2] = el; }}
-              id="copilot-tab-standup"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "standup"}
-              tabIndex={activeTab === "standup" ? 0 : -1}
-              onClick={() => selectCopilotTab("standup", 2)}
-              onKeyDown={(e) => handleCopilotTabKeyDown(e, 2)}
-              className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
-                activeTab === "standup"
-                  ? "bg-blue text-white shadow-xs"
-                  : "text-slate hover:text-ink hover:bg-slate-200/60"
-              }`}
-            >
-              <ListTodo size={12} aria-hidden="true" /> Standup
-            </button>
-            <button
-              ref={(el) => { copilotTabRefs.current[3] = el; }}
-              id="copilot-tab-knowledge"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "knowledge"}
-              tabIndex={activeTab === "knowledge" ? 0 : -1}
-              onClick={() => selectCopilotTab("knowledge", 3)}
-              onKeyDown={(e) => handleCopilotTabKeyDown(e, 3)}
-              className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
-                activeTab === "knowledge"
-                  ? "bg-blue text-white shadow-xs"
-                  : "text-slate hover:text-ink hover:bg-slate-200/60"
-              }`}
-            >
-              <Database size={12} aria-hidden="true" /> Sync
-            </button>
-            <button
-              ref={(el) => { copilotTabRefs.current[4] = el; }}
-              id="copilot-tab-roadmap"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "roadmap"}
-              tabIndex={activeTab === "roadmap" ? 0 : -1}
-              onClick={() => selectCopilotTab("roadmap", 4)}
-              onKeyDown={(e) => handleCopilotTabKeyDown(e, 4)}
-              className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
-                activeTab === "roadmap"
-                  ? "bg-blue text-white shadow-xs"
-                  : "text-slate hover:text-ink hover:bg-slate-200/60"
-              }`}
-            >
-              <Rocket size={12} aria-hidden="true" /> Roadmap
-            </button>
+            {([
+              { id: "chat" as const, label: "Chat", Icon: Bot },
+              { id: "executive" as const, label: "Brief", Icon: TrendingUp },
+              { id: "standup" as const, label: "Standup", Icon: ListTodo },
+              { id: "knowledge" as const, label: "Sync", Icon: Database },
+              { id: "roadmap" as const, label: "Roadmap", Icon: Rocket },
+            ]).map(({ id, label, Icon }, idx) => {
+              const isActive = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  ref={(el) => { copilotTabRefs.current[idx] = el; }}
+                  id={`copilot-tab-${id}`}
+                  type="button"
+                  role="tab"
+                  data-pill-tab=""
+                  aria-selected={isActive}
+                  tabIndex={isActive ? 0 : -1}
+                  onClick={() => selectCopilotTab(id, idx)}
+                  onKeyDown={(e) => handleCopilotTabKeyDown(e, idx)}
+                  className={`relative px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
+                    isActive
+                      ? "text-white"
+                      : "text-slate hover:text-ink hover:bg-slate-200/60"
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="copilot-tab-active-pill"
+                      transition={MOTION_SPRING.snappy}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-lg bg-blue shadow-xs"
+                    />
+                  )}
+                  <Icon size={12} className="relative z-10" aria-hidden="true" />
+                  <span className="relative z-10">{label}</span>
+                </button>
+              );
+            })}
           </div>
           {(isCreditsLow || isCreditsExhausted) && (
             <div className="mt-1.5 text-right text-[11px]">
@@ -1222,6 +1351,93 @@ export function AICopilotDrawer({
           className={activeTab === "chat" ? "flex-1 flex flex-col min-h-0" : ""}
         >
           <div className="flex-1 flex flex-col min-h-0 bg-white">
+            {/* Collapsible Conversation History Panel */}
+            {showHistory && (
+              <div className="border-b border-border bg-offwhite/80 px-3 py-2.5 max-h-64 overflow-y-auto shrink-0 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Recent Conversations
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleNewChat}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue hover:underline cursor-pointer"
+                  >
+                    <MessageSquarePlus size={12} aria-hidden="true" />
+                    New Chat
+                  </button>
+                </div>
+
+                {conversationsLoading && conversations.length === 0 ? (
+                  <div className="flex items-center gap-2 py-3 text-xs text-slate">
+                    <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                    <span>Loading conversations…</span>
+                  </div>
+                ) : conversations.length === 0 ? (
+                  <p className="text-xs text-slate py-2">
+                    No past conversations yet. Start a chat below!
+                  </p>
+                ) : (
+                  <div className="space-y-1">
+                    {conversations.map((conv) => {
+                      const isCurrent = conv.id === conversationId;
+                      const isLoadingThis = loadingConversationId === conv.id;
+                      const isDeletingThis = deletingConversationId === conv.id;
+                      return (
+                        <div
+                          key={conv.id}
+                          onClick={() => void handleSelectConversation(conv.id)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              void handleSelectConversation(conv.id);
+                            }
+                          }}
+                          className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                            isCurrent
+                              ? "bg-blue-50 border-blue/40 text-blue"
+                              : "bg-white border-border/70 text-ink hover:border-blue/40 hover:bg-blue-50/40"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            {isLoadingThis ? (
+                              <Loader2 size={13} className="animate-spin shrink-0 text-blue" aria-hidden="true" />
+                            ) : (
+                              <MessageSquare size={13} className="shrink-0 text-slate-400" aria-hidden="true" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-medium truncate">
+                                {conv.title || "Untitled Chat"}
+                              </p>
+                              <p className="text-[10px] text-slate-400">
+                                {conv._count?.messages ?? 0} messages
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label={`Delete conversation ${conv.title || "Untitled Chat"}`}
+                            disabled={isDeletingThis}
+                            onClick={(e) => void handleDeleteConversation(conv.id, e)}
+                            className="p-1 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors shrink-0 cursor-pointer disabled:opacity-40"
+                            title="Delete conversation"
+                          >
+                            {isDeletingThis ? (
+                              <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                            ) : (
+                              <Trash2 size={12} aria-hidden="true" />
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Message History */}
             <div
               ref={messagesScrollRef}
@@ -1370,9 +1586,7 @@ export function AICopilotDrawer({
                                     type="button"
                                     title="Helpful"
                                     aria-label="Mark response as helpful"
-                                    onClick={() =>
-                                      setFeedbackByMsg((prev) => ({ ...prev, [msg.id]: "up" }))
-                                    }
+                                    onClick={() => void handleFeedback(msg.id, "up")}
                                     className="p-1 hover:text-blue hover:bg-blue-50 rounded transition-colors cursor-pointer"
                                   >
                                     <ThumbsUp size={11} aria-hidden="true" />
@@ -1381,9 +1595,7 @@ export function AICopilotDrawer({
                                     type="button"
                                     title="Not helpful"
                                     aria-label="Mark response as not helpful"
-                                    onClick={() =>
-                                      setFeedbackByMsg((prev) => ({ ...prev, [msg.id]: "down" }))
-                                    }
+                                    onClick={() => void handleFeedback(msg.id, "down")}
                                     className="p-1 hover:text-red-500 hover:bg-red-50 rounded transition-colors cursor-pointer"
                                   >
                                     <ThumbsDown size={11} aria-hidden="true" />

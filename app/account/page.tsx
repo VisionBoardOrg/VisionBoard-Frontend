@@ -9,6 +9,7 @@ import { BillingSection } from "@/components/settings/BillingSection";
 import { ApiKeysSection } from "@/components/settings/ApiKeysSection";
 import { NotificationPreferencesSection } from "@/components/settings/NotificationPreferencesSection";
 import { PLAN_LIMITS } from "@/lib/plan-limits";
+import { getUserWorkspaceMemberships } from "@/lib/workspace-data";
 
 export const metadata = {
   title: "Account Settings",
@@ -23,6 +24,7 @@ export default async function AccountPage() {
   const now = new Date();
   const [user, memberships, ownedStorageRows] = await Promise.all([
     prisma.user.findUnique({
+      relationLoadStrategy: "join",
       where: { id: session.user.id },
       select: {
         id: true,
@@ -40,15 +42,7 @@ export default async function AccountPage() {
         sessions: { where: { expires: { gt: now } }, select: { id: true } },
       },
     }),
-    prisma.workspaceMember.findMany({
-      where: { userId: session.user.id },
-      include: {
-        workspace: {
-          select: { id: true, name: true, ownerId: true },
-        },
-      },
-      orderBy: { joinedAt: "asc" },
-    }),
+    getUserWorkspaceMemberships(session.user.id),
     prisma.workspace.findMany({
       where: { ownerId: session.user.id },
       select: { storageUsedBytes: true },

@@ -561,7 +561,7 @@ export function BoardToolbar({
       <div
         role="toolbar"
         aria-label="Board controls"
-        className={`absolute bottom-4 -translate-x-1/2 z-20 flex items-center gap-1 bg-white border border-border rounded-xl shadow-sm px-2 py-1.5 overflow-x-auto no-scrollbar transition-all ${
+        className={`absolute bottom-4 -translate-x-1/2 z-20 flex items-center gap-0.5 bg-white border border-border rounded-xl shadow-sm px-1.5 py-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden transition-all ${
           inspectorOpen
             ? "left-1/2 sm:left-[calc((100%-440px)/2)] max-w-[calc(100%-1.5rem)] sm:max-w-[calc(100%-464px)]"
             : "left-1/2 max-w-[calc(100%-1.5rem)]"
@@ -577,7 +577,7 @@ export function BoardToolbar({
             <button
               type="button"
               onClick={onZoomReset}
-              className="px-2 py-1 text-xs font-mono text-slate hover:text-ink hover:bg-offwhite rounded-lg transition-colors cursor-pointer"
+              className="px-1.5 py-1 text-xs font-mono text-slate hover:text-ink hover:bg-offwhite rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
               title="Reset zoom and pan (0)"
               aria-label={`Zoom ${Math.round(zoom * 100)} percent, click to reset`}
             >
@@ -594,7 +594,7 @@ export function BoardToolbar({
               </ToolbarButton>
             )}
 
-            <div className="w-px h-5 bg-border mx-1 shrink-0" />
+            <div className="w-px h-5 bg-border mx-0.5 shrink-0" />
 
             {/* Undo / Redo */}
             {onUndo && (
@@ -614,7 +614,7 @@ export function BoardToolbar({
               </ToolbarButton>
             )}
 
-            <div className="w-px h-5 bg-border mx-1 shrink-0" />
+            <div className="w-px h-5 bg-border mx-0.5 shrink-0" />
           </>
         )}
 
@@ -813,7 +813,7 @@ export function BoardToolbar({
             document.body
           )}
 
-        <div className="w-px h-5 bg-border mx-1 shrink-0" />
+        <div className="w-px h-5 bg-border mx-0.5 shrink-0" />
 
         {/* Compact Segmented Layout Toggle (Canvas vs Kanban — no heavy drawer needed) */}
         {onSelectLayoutMode ? (
@@ -826,26 +826,26 @@ export function BoardToolbar({
               type="button"
               aria-pressed={layoutMode === "canvas"}
               onClick={() => onSelectLayoutMode("canvas")}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 layoutMode === "canvas"
                   ? "bg-white text-ink shadow-2xs"
                   : "text-slate hover:text-ink"
               }`}
             >
-              <LayoutGrid size={13} className="text-indigo-600" aria-hidden="true" />
+              <LayoutGrid size={13} className="text-indigo-600 shrink-0" aria-hidden="true" />
               <span>Canvas</span>
             </button>
             <button
               type="button"
               aria-pressed={layoutMode === "kanban"}
               onClick={() => onSelectLayoutMode("kanban")}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 layoutMode === "kanban"
                   ? "bg-white text-ink shadow-2xs"
                   : "text-slate hover:text-ink"
               }`}
             >
-              <Kanban size={13} className="text-purple-600" aria-hidden="true" />
+              <Kanban size={13} className="text-purple-600 shrink-0" aria-hidden="true" />
               <span>Kanban</span>
             </button>
           </div>
@@ -853,10 +853,10 @@ export function BoardToolbar({
           <button
             type="button"
             onClick={onToggleLayoutSidePanel}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200/80 rounded-lg transition-colors border border-slate-200/80 shadow-2xs shrink-0 cursor-pointer"
+            className="flex items-center gap-1.5 px-2 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200/80 rounded-lg transition-colors border border-slate-200/80 shadow-2xs shrink-0 whitespace-nowrap cursor-pointer"
             title="Switch Board Layouts"
           >
-            <LayoutGrid size={14} className="text-indigo-600" aria-hidden="true" />
+            <LayoutGrid size={14} className="text-indigo-600 shrink-0" aria-hidden="true" />
             <span>{layoutMode === "kanban" ? "Kanban" : "Canvas"}</span>
           </button>
         )}
@@ -864,7 +864,7 @@ export function BoardToolbar({
         {/* Filter, Export & Shortcuts */}
         {layoutMode === "canvas" && (
           <>
-            <div className="w-px h-5 bg-border mx-1 shrink-0" />
+            <div className="w-px h-5 bg-border mx-0.5 shrink-0" />
             <button
               type="button"
               aria-pressed={filterPopoverOpen || Boolean(boardSearch) || boardFilter !== "all"}
@@ -906,14 +906,14 @@ export function BoardToolbar({
         {/* AI Board Edit trigger */}
         {onOpenAICommand && (
           <>
-            <div className="w-px h-5 bg-border mx-1 shrink-0" />
+            <div className="w-px h-5 bg-border mx-0.5 shrink-0" />
             <button
               type="button"
               onClick={onOpenAICommand}
               title="Edit the board with natural language"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-blue bg-blue-faint hover:bg-blue-light/50 rounded-lg transition-colors shrink-0 cursor-pointer"
+              className="flex items-center gap-1 px-2 py-1 text-xs font-semibold text-blue bg-blue-faint hover:bg-blue-light/50 rounded-lg transition-colors shrink-0 whitespace-nowrap cursor-pointer"
             >
-              <Sparkles size={13} aria-hidden="true" />
+              <Sparkles size={13} className="shrink-0" aria-hidden="true" />
               <span>AI Edit</span>
             </button>
           </>
@@ -922,16 +922,17 @@ export function BoardToolbar({
         {/* Sync missing cards */}
         {hasMissingCards && (
           <>
-            <div className="w-px h-5 bg-border mx-1 shrink-0" />
+            <div className="w-px h-5 bg-border mx-0.5 shrink-0" />
             <button
               type="button"
               onClick={syncMissingCards}
               disabled={syncing}
               title="Add board cards for any goals or milestones that are missing one"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-amber-700 hover:bg-amber-50 rounded-lg transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
+              className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-amber-700 hover:bg-amber-50 rounded-lg transition-colors disabled:opacity-50 shrink-0 whitespace-nowrap cursor-pointer"
             >
-              <RefreshCw size={13} className={syncing ? "animate-spin" : ""} aria-hidden="true" />
-              <span>{syncing ? "Syncing…" : "Sync missing cards"}</span>
+              <RefreshCw size={13} className={syncing ? "animate-spin shrink-0" : "shrink-0"} aria-hidden="true" />
+              <span className="hidden xl:inline">{syncing ? "Syncing…" : "Sync missing cards"}</span>
+              <span className="xl:hidden">{syncing ? "Syncing…" : "Sync"}</span>
             </button>
           </>
         )}

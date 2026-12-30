@@ -16,7 +16,8 @@ export async function GET(request: NextRequest) {
 
   const { searchParams } = new URL(request.url);
   const workspaceId = searchParams.get("workspaceId");
-  const conversationId = searchParams.get("conversationId");
+  const conversationId =
+    searchParams.get("conversationId") || searchParams.get("id");
 
   if (!workspaceId) {
     return NextResponse.json({ error: "workspaceId is required" }, { status: 400 });
@@ -38,7 +39,11 @@ export async function GET(request: NextRequest) {
       },
     });
 
-    if (!conversation || conversation.workspaceId !== workspaceId) {
+    if (
+      !conversation ||
+      conversation.workspaceId !== workspaceId ||
+      conversation.userId !== session.user.id
+    ) {
       return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
     }
 
@@ -99,7 +104,8 @@ export async function DELETE(request: NextRequest) {
   }
 
   const { searchParams } = new URL(request.url);
-  const conversationId = searchParams.get("conversationId");
+  const conversationId =
+    searchParams.get("conversationId") || searchParams.get("id");
   const workspaceId = searchParams.get("workspaceId");
 
   if (conversationId) {

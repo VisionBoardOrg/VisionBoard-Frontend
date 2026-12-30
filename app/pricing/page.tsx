@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
 import PricingClient from "@/components/pricing/PricingClient";
 import JsonLd from "@/components/seo/JsonLd";
-import { auth } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
+import { leanAuth } from "@/lib/auth/lean";
 
 const siteUrl = process.env.NEXT_PUBLIC_APP_URL || "https://vision-board.tech";
 
@@ -42,31 +41,10 @@ export const metadata: Metadata = {
 };
 
 export default async function PricingPage() {
-  let isAuthenticated = false;
-  let workspaceId: string | undefined;
-  let currentPlan: string | undefined;
-
-  try {
-    const session = await auth();
-    if (session?.user?.id) {
-      isAuthenticated = true;
-      const [user, ownedWorkspace] = await Promise.all([
-        prisma.user.findUnique({
-          where: { id: session.user.id },
-          select: { plan: true },
-        }),
-        prisma.workspace.findFirst({
-          where: { ownerId: session.user.id },
-          select: { id: true },
-          orderBy: { createdAt: "asc" },
-        }),
-      ]);
-      currentPlan = user?.plan ?? "free";
-      workspaceId = ownedWorkspace?.id;
-    }
-  } catch {
-    // Gracefully fall back to unauthenticated view if session/DB lookup fails
-  }
+  const session = await leanAuth().catch(() => null);
+  const isAuthenticated = Boolean(session?.user?.id);
+  const workspaceId = session?.user?.workspaceId ?? undefined;
+  const currentPlan = isAuthenticated ? (session?.user?.plan ?? "free") : undefined;
 
   const breadcrumbJsonLd = {
     "@context": "https://schema.org",

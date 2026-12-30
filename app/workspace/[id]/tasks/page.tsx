@@ -1,9 +1,11 @@
 import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
-import { prisma } from "@/lib/prisma";
-import { TasksFilteredList, type MilestoneOption } from "@/components/tasks/TasksFilteredList";
-import { getSlimWorkspaceMembership, getWorkspaceName } from "@/lib/workspace-data";
-import { assigneesInclude } from "@/lib/task-assignments";
+import { TasksFilteredList } from "@/components/tasks/TasksFilteredList";
+import {
+  getSlimWorkspaceMembership,
+  getWorkspaceName,
+  getWorkspaceTasksPageData,
+} from "@/lib/workspace-data";
 
 interface TasksPageProps {
   params: Promise<{ id: string }>;
@@ -13,6 +15,7 @@ interface TasksPageProps {
     goalId?: string;
     filter?: string;
     scope?: string;
+    new?: string;
   }>;
 }
 
@@ -32,46 +35,16 @@ export async function generateMetadata({ params }: TasksPageProps) {
 }
 
 export default async function TasksPage({ params, searchParams }: TasksPageProps) {
-  const session = await auth();
+  const [session, { id }, query] = await Promise.all([
+    auth(),
+    params,
+    searchParams,
+  ]);
   if (!session) redirect("/auth/login");
 
-  const [{ id }, query] = await Promise.all([params, searchParams]);
-
-  const [member, rawTasks, rawMilestones, rawMembers] = await Promise.all([
+  const [member, { tasks: rawTasks, milestones, members }] = await Promise.all([
     getSlimWorkspaceMembership(id, session.user.id),
-    prisma.task.findMany({
-      where: { workspaceId: id },
-      include: {
-        ...assigneesInclude,
-        milestone: {
-          select: {
-            id: true,
-            title: true,
-            goal: { select: { id: true, title: true } },
-          },
-        },
-      },
-      orderBy: [{ dueDate: "asc" }, { createdAt: "desc" }],
-      take: TASK_LIMIT,
-    }),
-    prisma.milestone.findMany({
-      where: { goal: { workspaceId: id } },
-      select: {
-        id: true,
-        title: true,
-        goalId: true,
-        goal: { select: { title: true } },
-      },
-      orderBy: { order: "asc" },
-      take: 100,
-    }),
-    prisma.workspaceMember.findMany({
-      where: { workspaceId: id },
-      include: {
-        user: { select: { id: true, name: true, email: true, image: true } },
-      },
-      orderBy: { joinedAt: "asc" },
-    }),
+    getWorkspaceTasksPageData(id, TASK_LIMIT),
   ]);
 
   if (!member) redirect("/dashboard");
@@ -83,20 +56,6 @@ export default async function TasksPage({ params, searchParams }: TasksPageProps
     const bDue = b.dueDate ? new Date(b.dueDate).getTime() : Infinity;
     return aDue - bDue;
   });
-
-  const milestones: MilestoneOption[] = rawMilestones.map((m) => ({
-    id: m.id,
-    title: m.title,
-    goalId: m.goalId,
-    goalTitle: m.goal.title,
-  }));
-
-  const members = rawMembers.map((m) => ({
-    id: m.user.id,
-    name: m.user.name,
-    email: m.user.email,
-    image: m.user.image,
-  }));
 
   const canDelete = member.role === "admin" || member.role === "pm";
 
@@ -113,6 +72,7 @@ export default async function TasksPage({ params, searchParams }: TasksPageProps
       initialGoalId={query.goalId ?? null}
       initialOverdueOnly={query.filter === "overdue"}
       initialScope={query.scope === "all" ? "all" : undefined}
+      initialOpenNew={query.new === "1"}
       truncated={rawTasks.length >= TASK_LIMIT}
     />
   );

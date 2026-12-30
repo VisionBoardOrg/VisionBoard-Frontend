@@ -2,6 +2,8 @@
 
 import React, { useState } from "react";
 import { Sparkles, Activity, LayoutDashboard, Target, Cpu, TrendingUp, ShieldCheck, GitBranch } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING } from "@/lib/motion";
 
 interface RoleContent {
   id: string;
@@ -171,107 +173,140 @@ export default function RoleBasedViews() {
         </div>
 
         {/* Role Tabs Selector */}
-        <div className="flex flex-wrap justify-center items-center gap-3">
+        <div
+          role="tablist"
+          aria-label="View solutions by role"
+          className="flex flex-wrap justify-center items-center gap-2 sm:gap-3"
+        >
           {roleData.map((role) => {
             const isActive = role.id === activeTabId;
             return (
               <button
                 key={role.id}
+                type="button"
+                role="tab"
+                data-pill-tab=""
+                aria-selected={isActive}
                 onClick={() => setActiveTabId(role.id)}
-                className={`px-5 py-2.5 rounded-full text-sm font-semibold transition-all duration-200 ${
+                className={`relative px-5 py-2.5 rounded-full text-sm font-semibold transition-colors cursor-pointer ${
                   isActive
-                    ? "bg-blue text-white shadow-md shadow-blue/20 scale-105"
+                    ? "text-white"
                     : "bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900"
                 }`}
               >
-                {role.tabLabel}
+                {isActive && (
+                  <motion.span
+                    layoutId="role-view-active-pill"
+                    transition={MOTION_SPRING.snappy}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-full bg-blue shadow-md shadow-blue/25"
+                  />
+                )}
+                <span className="relative z-10">{role.tabLabel}</span>
               </button>
             );
           })}
         </div>
 
         {/* Feature Split Card Box */}
-        <div className="bg-slate-50 border border-slate-200/80 rounded-3xl p-8 md:p-12 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center shadow-sm">
-          {/* Left Column: Text & Features */}
-          <div className="lg:col-span-6 space-y-6">
-            <span className="inline-block text-xs font-extrabold text-blue tracking-wider uppercase bg-blue-100/60 px-3 py-1 rounded-md">
-              {activeRole.badge}
-            </span>
-            
-            <h3 className="text-2xl md:text-3xl font-extrabold text-ink leading-tight">
-              {activeRole.heading}
-            </h3>
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={activeRole.id}
+            role="tabpanel"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
+            className="bg-slate-50 border border-slate-200/80 rounded-3xl p-8 md:p-12 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center shadow-sm"
+          >
+            {/* Left Column: Text & Features */}
+            <div className="lg:col-span-6 space-y-6">
+              <span className="inline-block text-xs font-extrabold text-blue tracking-wider uppercase bg-blue-100/60 px-3 py-1 rounded-md">
+                {activeRole.badge}
+              </span>
+              
+              <h3 className="text-2xl md:text-3xl font-extrabold text-ink leading-tight">
+                {activeRole.heading}
+              </h3>
 
-            <p className="text-slate text-sm md:text-base leading-relaxed">
-              {activeRole.description}
-            </p>
+              <p className="text-slate text-sm md:text-base leading-relaxed">
+                {activeRole.description}
+              </p>
 
-            {/* Bullet Feature List */}
-            <div className="space-y-4 pt-2">
-              {activeRole.features.map((feature, idx) => (
-                <div key={idx} className="flex items-start gap-4">
-                  <div className="p-2.5 rounded-xl bg-blue-100/70 shrink-0 mt-0.5">
-                    {feature.icon}
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-bold text-ink">{feature.title}</h4>
-                    <p className="text-xs md:text-sm text-slate-500 leading-snug">
-                      {feature.description}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Right Column: Visual Dashboard Mockup */}
-          <div className="lg:col-span-6 flex justify-center">
-            <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 shadow-xl space-y-6">
-              {/* Dashboard Header Bar */}
-              <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                <div>
-                  <h4 className="text-xs font-extrabold text-slate-400 uppercase tracking-wider">
-                    COMPANY STATUS
-                  </h4>
-                  <p className="text-sm font-bold text-ink">Overview Metrics</p>
-                </div>
-                <span className="text-xs font-semibold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  Live Sync
-                </span>
-              </div>
-
-              {/* Metrics Grid */}
-              <div className="grid grid-cols-2 gap-4">
-                {activeRole.metrics.map((metric, idx) => (
-                  <div
-                    key={idx}
-                    className="p-4 rounded-xl bg-slate-50 border border-slate-100 space-y-2 hover:border-blue-200 transition-colors"
-                  >
-                    <div className="flex justify-between items-center text-xs font-semibold text-slate-500">
-                      <span>{metric.label}</span>
-                      <span className="text-ink font-bold">{metric.value}%</span>
+              {/* Bullet Feature List */}
+              <div className="space-y-4 pt-2">
+                {activeRole.features.map((feature, idx) => (
+                  <div key={idx} className="flex items-start gap-4">
+                    <div className="p-2.5 rounded-xl bg-blue-100/70 shrink-0 mt-0.5">
+                      {feature.icon}
                     </div>
-                    <div className="text-2xl font-black text-ink">{metric.value}</div>
-                    {/* Progress bar */}
-                    <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all duration-500 ${metric.color}`}
-                        style={{ width: `${metric.value}%` }}
-                      />
+                    <div>
+                      <h4 className="text-sm font-bold text-ink">{feature.title}</h4>
+                      <p className="text-xs md:text-sm text-slate-500 leading-snug">
+                        {feature.description}
+                      </p>
                     </div>
                   </div>
                 ))}
               </div>
+            </div>
 
-              {/* Status footer pill */}
-              <div className="pt-2 flex items-center justify-between text-xs text-slate-500 bg-blue-50/50 p-3 rounded-xl border border-blue-100">
-                <span className="font-medium text-slate-700">Team Alignment Status</span>
-                <span className="font-bold text-blue">Optimal (98%)</span>
+            {/* Right Column: Visual Dashboard Mockup */}
+            <div className="lg:col-span-6 flex justify-center">
+              <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 shadow-xl space-y-6">
+                {/* Dashboard Header Bar */}
+                <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+                  <div>
+                    <h4 className="text-xs font-extrabold text-slate-400 uppercase tracking-wider">
+                      COMPANY STATUS
+                    </h4>
+                    <p className="text-sm font-bold text-ink">Overview Metrics</p>
+                  </div>
+                  <span className="text-xs font-semibold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                    Live Sync
+                  </span>
+                </div>
+
+                {/* Metrics Grid */}
+                <div className="grid grid-cols-2 gap-4">
+                  {activeRole.metrics.map((metric, idx) => (
+                    <div
+                      key={metric.label}
+                      className="p-4 rounded-xl bg-slate-50 border border-slate-100 space-y-2 hover:border-blue-200 transition-colors"
+                    >
+                      <div className="flex justify-between items-center text-xs font-semibold text-slate-500">
+                        <span>{metric.label}</span>
+                        <span className="text-ink font-bold">{metric.value}%</span>
+                      </div>
+                      <div className="text-2xl font-black text-ink">{metric.value}</div>
+                      {/* Progress bar */}
+                      <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                        <motion.div
+                          initial={{ scaleX: 0 }}
+                          animate={{ scaleX: metric.value / 100 }}
+                          transition={{
+                            duration: 0.45,
+                            delay: idx * 0.05,
+                            ease: MOTION_EASE.out,
+                          }}
+                          style={{ transformOrigin: "left" }}
+                          className={`h-full rounded-full ${metric.color}`}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Status footer pill */}
+                <div className="pt-2 flex items-center justify-between text-xs text-slate-500 bg-blue-50/50 p-3 rounded-xl border border-blue-100">
+                  <span className="font-medium text-slate-700">Team Alignment Status</span>
+                  <span className="font-bold text-blue">Optimal (98%)</span>
+                </div>
               </div>
             </div>
-          </div>
-        </div>
+          </motion.div>
+        </AnimatePresence>
       </div>
     </section>
   );

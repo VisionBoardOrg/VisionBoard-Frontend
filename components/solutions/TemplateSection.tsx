@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { Target, Layers, Calendar, Zap } from "lucide-react";
 
 interface TemplateCard {
@@ -73,9 +74,12 @@ export default function TemplateSection() {
                 </p>
               </div>
 
-              <div className="pt-6 mt-2 border-t border-slate-100 flex items-center text-xs font-semibold text-blue group-hover:underline">
+              <Link
+                href="/auth/register?callbackUrl=/dashboard"
+                className="pt-6 mt-2 border-t border-slate-100 flex items-center text-xs font-semibold text-blue hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue focus-visible:ring-offset-2 rounded-md cursor-pointer"
+              >
                 Use template &rarr;
-              </div>
+              </Link>
             </div>
           ))}
         </div>

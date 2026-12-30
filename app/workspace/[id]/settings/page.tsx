@@ -16,7 +16,11 @@ import { BillingSection } from "@/components/settings/BillingSection";
 import { WorkspaceDangerZone } from "@/components/settings/WorkspaceDangerZone";
 import { WorkspaceGovernanceSection } from "@/components/settings/WorkspaceGovernanceSection";
 import { PLAN_LIMITS } from "@/lib/plan-limits";
-import { getWorkspaceName } from "@/lib/workspace-data";
+import {
+  getUserPlanAndCredits,
+  getUserWorkspaceMemberships,
+  getWorkspaceName,
+} from "@/lib/workspace-data";
 import { formatRoleLabel } from "@/lib/roles";
 import {
   Users, Plug, Shield, ChevronRight,
@@ -44,9 +48,10 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
   if (!session) redirect("/auth/login");
   const { id } = await params;
 
-  const [member, currentUser, membershipCount, descRows, workspaceGoals, recentLogs] =
+  const [member, currentUser, memberships, workspaceGoals, recentLogs] =
     await Promise.all([
       prisma.workspaceMember.findUnique({
+        relationLoadStrategy: "join",
         where: { workspaceId_userId: { workspaceId: id, userId: session.user.id } },
         include: {
           workspace: {
@@ -71,17 +76,10 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
           },
         },
       }),
-      prisma.user.findUnique({
-        where: { id: session.user.id },
-        select: { id: true, aiCreditsUsed: true },
-      }),
-      prisma.workspaceMember.count({
-        where: { userId: session.user.id },
-      }),
-      prisma.$queryRaw<Array<{ description: string | null }>>`
-        SELECT "description" FROM "Workspace" WHERE "id" = ${id} LIMIT 1
-      `.catch(() => []),
+      getUserPlanAndCredits(session.user.id),
+      getUserWorkspaceMemberships(session.user.id),
       prisma.goal.findMany({
+        relationLoadStrategy: "join",
         where: { workspaceId: id },
         select: {
           title: true,
@@ -111,6 +109,7 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
         take: 20,
       }),
       prisma.activityLog.findMany({
+        relationLoadStrategy: "join",
         where: { workspaceId: id },
         include: { user: { select: { name: true, email: true } } },
         orderBy: { createdAt: "desc" },
@@ -169,7 +168,7 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
         />
         <WorkspaceDescriptionInline
           workspaceId={id}
-          currentDescription={descRows[0]?.description ?? null}
+          currentDescription={workspace.description ?? null}
           canEdit={canRename}
         />
         <WorkspaceIdCopy workspaceId={id} />
@@ -354,7 +353,7 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
         workspaceName={workspace.name}
         isOwner={isOwner}
         memberCount={workspace.members.length}
-        otherWorkspaceCount={Math.max(0, membershipCount - 1)}
+        otherWorkspaceCount={Math.max(0, memberships.length - 1)}
       />
 
     </div>

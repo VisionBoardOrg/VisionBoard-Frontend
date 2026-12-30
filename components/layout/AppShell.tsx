@@ -15,7 +15,6 @@ import Logo, { VBMark } from "../reusables/Logo";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { NotificationToast } from "@/components/notifications/NotificationToast";
 import { useNotifications, NotificationProvider } from "@/hooks/useNotifications";
-import { CommandPalette } from "@/components/layout/CommandPalette";
 import { EmailVerificationBanner } from "@/components/reusables/EmailVerificationBanner";
 import { ToastProvider } from "@/context/ToastContext";
 import { ConfirmProvider } from "@/context/ConfirmContext";
@@ -24,8 +23,12 @@ import { useModalA11y } from "@/hooks/useModalA11y";
 import type { PlanTier } from "@prisma/client";
 import { WorkspaceWebMCPTools } from "@/components/webmcp/WorkspaceWebMCPTools";
 
-// The copilot drawer is a ~950-line chunk with markdown rendering — load it
-// on demand instead of shipping it with every workspace page
+// Load CommandPalette and AICopilotDrawer on demand instead of bundling them
+// eagerly with every workspace page load
+const CommandPalette = dynamic(
+  () => import("@/components/layout/CommandPalette").then((m) => ({ default: m.CommandPalette })),
+  { ssr: false }
+);
 const AICopilotDrawer = dynamic(
   () => import("@/components/copilot/AICopilotDrawer").then((m) => ({ default: m.AICopilotDrawer })),
   { ssr: false }
@@ -129,6 +132,7 @@ function AppShellContent({
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
+  const [hasOpenedCopilot, setHasOpenedCopilot] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [wsMenuOpen, setWsMenuOpen] = useState(false);
   const [isMac, setIsMac] = useState(false);
@@ -140,6 +144,14 @@ function AppShellContent({
   const openPalette = useCallback(() => setPaletteOpen(true), []);
   const closePalette = useCallback(() => setPaletteOpen(false), []);
   const closeMobile = useCallback(() => setMobileOpen(false), []);
+  const openCopilot = useCallback(() => {
+    setHasOpenedCopilot(true);
+    setCopilotOpen(true);
+  }, []);
+  const toggleCopilot = useCallback(() => {
+    setHasOpenedCopilot(true);
+    setCopilotOpen((prev) => !prev);
+  }, []);
 
   // Accessible mobile drawer focus trap, Escape handling, top-layer promotion, and focus restoration
   useModalA11y(mobileDrawerRef, closeMobile, mobileOpen);
@@ -235,6 +247,19 @@ function AppShellContent({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  // Global ⌘J / Ctrl+J opens the AI Copilot before AICopilotDrawer has mounted
+  useEffect(() => {
+    if (!workspaceId || hasOpenedCopilot) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        openCopilot();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [workspaceId, hasOpenedCopilot, openCopilot]);
 
   // Restore saved sidebar preference after mount to prevent SSR hydration mismatch
   useEffect(() => {
@@ -721,7 +746,7 @@ function AppShellContent({
           {workspaceId && (
             <button
               type="button"
-              onClick={() => setCopilotOpen((prev) => !prev)}
+              onClick={toggleCopilot}
               aria-pressed={copilotOpen}
               title={`Open AI Copilot (${copilotShortcutLabel})`}
               aria-label={`AI Copilot (${copilotShortcutLabel})`}
@@ -752,15 +777,15 @@ function AppShellContent({
           workspaces={workspaces}
           activeSubPage={activeWorkspaceSubPage}
           onClose={closePalette}
-          onOpenCopilot={() => setCopilotOpen(true)}
+          onOpenCopilot={openCopilot}
         />
       )}
 
       {/* ── WebMCP browser tool registration ── */}
       {workspaceId && <WorkspaceWebMCPTools workspaceId={workspaceId} />}
 
-      {/* ── Global Semantic AI Copilot Drawer ── */}
-      {workspaceId && (
+      {/* ── Global Semantic AI Copilot Drawer — mounted lazily on first open ── */}
+      {workspaceId && (copilotOpen || hasOpenedCopilot) && (
         <AICopilotDrawer
           workspaceId={workspaceId}
           plan={plan}
@@ -769,7 +794,7 @@ function AppShellContent({
           isOpen={copilotOpen}
           showFloatingTrigger={false}
           onClose={() => setCopilotOpen(false)}
-          onOpen={() => setCopilotOpen(true)}
+          onOpen={openCopilot}
         />
       )}
     </div>

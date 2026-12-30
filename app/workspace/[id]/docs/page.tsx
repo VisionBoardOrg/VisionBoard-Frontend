@@ -23,6 +23,7 @@ export default async function DocsPage({ params, searchParams }: DocsPageProps) 
   const [member, docs, totalCount] = await Promise.all([
     getSlimWorkspaceMembership(id, session.user.id),
     prisma.document.findMany({
+      relationLoadStrategy: "join",
       where: { workspaceId: id },
       select: {
         id: true,
