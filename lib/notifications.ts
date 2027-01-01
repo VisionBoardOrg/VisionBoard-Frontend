@@ -5,6 +5,7 @@ import { sendEmailWithRetry } from "@/lib/email/email-service";
 import { renderNotificationEmail } from "@/lib/email/templates/notification-email-template";
 import {
   shouldSendEmailForNotification,
+  shouldCreateInAppNotification,
   getUserNotificationPreferences,
 } from "@/lib/notification-preferences";
 import { Prisma, type NotificationType } from "@prisma/client";
@@ -128,6 +129,10 @@ export async function dispatchNotificationEmailAsync(notification: {
       check.preferences ||
       (await getUserNotificationPreferences(notification.userId));
 
+    if (preferences.digestFrequency !== "instant") {
+      return;
+    }
+
     // 3. Build URLs
     const appUrl =
       process.env.NEXT_PUBLIC_APP_URL || "https://vision-board.tech";
@@ -184,6 +189,33 @@ export async function createNotification(input: CreateNotificationInput) {
   }
 
   try {
+    const inAppAllowed = await shouldCreateInAppNotification(input.userId);
+    if (!inAppAllowed) {
+      // In-app notifications are disabled for this user; still evaluate email delivery
+      const actor = input.actorId
+        ? await getCachedRecipient(input.actorId).catch(() => null)
+        : null;
+      dispatchNotificationEmailAsync({
+        id: `email-only-${Date.now()}`,
+        userId: input.userId,
+        workspaceId: input.workspaceId ?? null,
+        actorId: input.actorId ?? null,
+        type: input.type,
+        title: input.title,
+        message: input.message,
+        entityType: input.entityType ?? null,
+        entityId: input.entityId ?? null,
+        link: input.link ?? null,
+        metadata: input.metadata ?? null,
+        actor: actor
+          ? { id: actor.id, name: actor.name, image: null, email: actor.email }
+          : null,
+      }).catch((err) =>
+        console.error("[notifications] Email dispatch failed:", err)
+      );
+      return null;
+    }
+
     const notification = await prisma.notification.create({
       data: {
         userId: input.userId,

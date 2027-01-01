@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { leanAuth } from "@/lib/auth/lean";
 import { prisma } from "@/lib/prisma";
-import { invalidateWorkspaceDataCache } from "@/lib/workspace-data";
+import {
+  getSlimWorkspaceMembership,
+  invalidateWorkspaceDataCache,
+} from "@/lib/workspace-data";
 import { z } from "zod";
 import { checkPlanLimit, PLAN_LIMITS } from "@/lib/plan-limits";
 import { tiptapDocSchema } from "@/lib/validations/tiptap-schema";
@@ -152,17 +156,15 @@ export async function POST(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
-  const session = await auth();
-  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const session = await leanAuth();
+  if (!session?.user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const { searchParams } = new URL(request.url);
   const workspaceId = searchParams.get("workspaceId");
 
   if (!workspaceId) return NextResponse.json({ error: "workspaceId required" }, { status: 400 });
 
-  const member = await prisma.workspaceMember.findUnique({
-    where: { workspaceId_userId: { workspaceId, userId: session.user.id } },
-  });
+  const member = await getSlimWorkspaceMembership(workspaceId, session.user.id);
   if (!member) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   // Pagination — defaults: page 1, 50 items, max 100
@@ -172,6 +174,7 @@ export async function GET(request: NextRequest) {
 
   const [documents, total] = await Promise.all([
     prisma.document.findMany({
+      relationLoadStrategy: "join",
       where: { workspaceId },
       // Exclude `content` (heavy JSONB blob) from list views — metadata only
       select: {

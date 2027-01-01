@@ -2,6 +2,8 @@
 
 import { useState, useRef, useEffect } from "react";
 import Image from "next/image";
+import Link from "next/link";
+import { useParams } from "next/navigation";
 import {
   X,
   Trash2,
@@ -11,10 +13,14 @@ import {
   UserPlus,
   Check,
   Crown,
+  MessageCircle,
+  FileText,
+  ChevronRight,
 } from "lucide-react";
 import { useModalA11y } from "@/hooks/useModalA11y";
 import { useConfirm } from "@/context/ConfirmContext";
 import { useToast } from "@/context/ToastContext";
+import { MentionInput, renderMentionedBody } from "@/components/ui/MentionInput";
 import type { TaskStatus } from "./TaskStatusDropdown";
 
 export interface WorkspaceMemberOption {
@@ -76,6 +82,30 @@ function toDateInputValue(raw: Date | string | null | undefined): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+interface TaskCommentItem {
+  id: string;
+  body: string;
+  author: { id: string; name: string | null; image: string | null };
+  createdAt: Date | string;
+}
+
+interface LinkedDocItem {
+  id: string;
+  title: string;
+  linkedTaskId?: string | null;
+  author?: { id: string; name: string | null } | null;
+}
+
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function formatCommentTimestamp(raw: Date | string): string {
+  const d = new Date(raw);
+  if (isNaN(d.getTime())) return "";
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${SHORT_MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()} · ${hh}:${mm} UTC`;
+}
+
 export function TaskDetailModal({
   task,
   milestones,
@@ -85,6 +115,8 @@ export function TaskDetailModal({
   onSaved,
   onDeleted,
 }: TaskDetailModalProps) {
+  const params = useParams<{ id: string }>();
+  const workspaceId = typeof params?.id === "string" ? params.id : "";
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const { confirm } = useConfirm();
@@ -105,6 +137,15 @@ export function TaskDetailModal({
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
 
+  // Comments & Linked Docs state
+  const [comments, setComments] = useState<TaskCommentItem[]>([]);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentBody, setCommentBody] = useState("");
+  const [postingComment, setPostingComment] = useState(false);
+  const [commentError, setCommentError] = useState("");
+  const [linkedDocs, setLinkedDocs] = useState<LinkedDocItem[]>([]);
+  const [docsLoading, setDocsLoading] = useState(false);
+
   useEffect(() => {
     if (!task) return;
     setTitle(task.title);
@@ -117,9 +158,80 @@ export function TaskDetailModal({
     setMilestoneId(task.milestone.id);
     setAssignees(task.assignees ?? []);
     setError("");
+    setCommentBody("");
+    setCommentError("");
   }, [task]);
 
+  useEffect(() => {
+    if (!task) return;
+    let cancelled = false;
+    setCommentsLoading(true);
+    fetch(`/api/comments?entityType=task&entityId=${encodeURIComponent(task.id)}`)
+      .then((res) => (res.ok ? res.json() : { comments: [] }))
+      .then((data) => {
+        if (!cancelled) {
+          setComments(Array.isArray(data.comments) ? data.comments : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setComments([]);
+      })
+      .finally(() => {
+        if (!cancelled) setCommentsLoading(false);
+      });
+
+    if (workspaceId) {
+      setDocsLoading(true);
+      fetch(`/api/documents?workspaceId=${encodeURIComponent(workspaceId)}&limit=100`)
+        .then((res) => (res.ok ? res.json() : { documents: [] }))
+        .then((data) => {
+          if (!cancelled) {
+            const docs = Array.isArray(data.documents) ? (data.documents as LinkedDocItem[]) : [];
+            setLinkedDocs(docs.filter((d) => d.linkedTaskId === task.id));
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setLinkedDocs([]);
+        })
+        .finally(() => {
+          if (!cancelled) setDocsLoading(false);
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [task, workspaceId]);
+
   if (!task) return null;
+
+  async function handlePostComment() {
+    if (!task || !commentBody.trim() || postingComment) return;
+    setPostingComment(true);
+    setCommentError("");
+    try {
+      const res = await fetch("/api/comments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          body: commentBody.trim(),
+          entityType: "task",
+          taskId: task.id,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.comment) {
+        setComments((prev) => [...prev, data.comment]);
+        setCommentBody("");
+      } else {
+        setCommentError(data.error ?? "Failed to post comment.");
+      }
+    } catch {
+      setCommentError("Network error while posting comment.");
+    } finally {
+      setPostingComment(false);
+    }
+  }
 
   function toggleMemberAssignment(member: WorkspaceMemberOption) {
     setAssignees((prev) => {
@@ -267,9 +379,9 @@ export function TaskDetailModal({
       <form onSubmit={handleSave} className="flex max-h-[88vh] flex-col">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-border px-6 py-4">
-          <h1 id="task-detail-dialog-title" className="text-base font-bold text-ink">
+          <h2 id="task-detail-dialog-title" className="text-base font-bold text-ink">
             Task Details
-          </h1>
+          </h2>
           <button
             type="button"
             onClick={onClose}
@@ -527,6 +639,144 @@ export function TaskDetailModal({
                 })}
               </div>
             )}
+          </div>
+
+          {/* Linked Docs */}
+          {workspaceId && (
+            <div className="pt-3 border-t border-border space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate inline-flex items-center gap-1.5">
+                  <FileText size={13} className="text-blue" aria-hidden="true" />
+                  Linked Docs ({linkedDocs.length})
+                </span>
+                <Link
+                  href={`/workspace/${workspaceId}/docs/new?linkedTaskId=${task.id}`}
+                  className="text-xs font-semibold text-blue hover:underline inline-flex items-center gap-1"
+                >
+                  <FileText size={12} aria-hidden="true" /> New Doc
+                </Link>
+              </div>
+              {docsLoading ? (
+                <p className="text-xs text-muted">Loading linked docs…</p>
+              ) : linkedDocs.length === 0 ? (
+                <p className="text-xs text-muted italic">No docs linked to this task yet.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {linkedDocs.map((doc) => (
+                    <Link
+                      key={doc.id}
+                      href={`/workspace/${workspaceId}/docs/${doc.id}`}
+                      className="flex items-center gap-2.5 px-3 py-2 rounded-xl border border-border bg-offwhite/50 hover:bg-offwhite hover:border-blue/40 transition-colors"
+                    >
+                      <FileText size={13} className="text-blue shrink-0" aria-hidden="true" />
+                      <span className="text-xs font-medium text-ink flex-1 truncate">{doc.title}</span>
+                      {doc.author?.name && (
+                        <span className="text-[11px] text-muted shrink-0">{doc.author.name}</span>
+                      )}
+                      <ChevronRight size={13} className="text-muted shrink-0" aria-hidden="true" />
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Comments */}
+          <div className="pt-3 border-t border-border space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate inline-flex items-center gap-1.5">
+                <MessageCircle size={13} className="text-blue" aria-hidden="true" />
+                Comments ({comments.length})
+              </span>
+            </div>
+
+            {commentError && (
+              <p
+                role="alert"
+                className="text-xs text-danger bg-red-50 border border-red-200 rounded-lg px-3 py-1.5"
+              >
+                {commentError}
+              </p>
+            )}
+
+            {commentsLoading ? (
+              <p className="text-xs text-muted">Loading comments…</p>
+            ) : comments.length === 0 ? (
+              <p className="text-xs text-muted italic">No comments yet.</p>
+            ) : (
+              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                {comments.map((c) => (
+                  <div key={c.id} className="flex gap-2.5">
+                    {c.author.image ? (
+                      <Image
+                        src={c.author.image}
+                        alt={c.author.name ?? "Author"}
+                        width={24}
+                        height={24}
+                        className="w-6 h-6 rounded-full object-cover shrink-0 mt-0.5"
+                      />
+                    ) : (
+                      <div className="w-6 h-6 rounded-full bg-blue-light flex items-center justify-center text-blue text-[10px] font-bold uppercase shrink-0 mt-0.5">
+                        {c.author.name?.[0] ?? "?"}
+                      </div>
+                    )}
+                    <div className="flex-1 bg-offwhite rounded-xl px-3 py-2 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-medium text-ink">
+                          {c.author.name || "Teammate"}
+                        </span>
+                        {c.createdAt && (
+                          <time
+                            dateTime={new Date(c.createdAt).toISOString()}
+                            className="text-[10px] text-muted"
+                          >
+                            {formatCommentTimestamp(c.createdAt)}
+                          </time>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate mt-0.5 whitespace-pre-wrap break-words">
+                        {renderMentionedBody(c.body)}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex gap-2 items-center">
+              {workspaceId ? (
+                <MentionInput
+                  value={commentBody}
+                  onChange={setCommentBody}
+                  onSubmit={() => void handlePostComment()}
+                  workspaceId={workspaceId}
+                  placeholder="Add a comment… (Type @ to mention)"
+                  className="w-full rounded-xl border border-border px-3 py-1.5 text-xs text-ink placeholder:text-muted focus:border-blue focus:outline-none focus:ring-2 focus:ring-blue/25"
+                />
+              ) : (
+                <input
+                  type="text"
+                  value={commentBody}
+                  onChange={(e) => setCommentBody(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handlePostComment();
+                    }
+                  }}
+                  placeholder="Add a comment…"
+                  className="flex-1 rounded-xl border border-border px-3 py-1.5 text-xs text-ink placeholder:text-muted focus:border-blue focus:outline-none focus:ring-2 focus:ring-blue/25"
+                />
+              )}
+              <button
+                type="button"
+                disabled={!commentBody.trim() || postingComment}
+                onClick={() => void handlePostComment()}
+                className="bg-blue text-white rounded-xl px-3 py-1.5 text-xs font-semibold hover:bg-blue-mid transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
+              >
+                {postingComment ? "Sending…" : "Send"}
+              </button>
+            </div>
           </div>
         </div>
 

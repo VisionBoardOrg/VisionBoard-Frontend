@@ -23,6 +23,7 @@ export default async function GoalsPage({ params, searchParams }: GoalsPageProps
   const [member, goals] = await Promise.all([
     getSlimWorkspaceMembership(id, session.user.id),
     prisma.goal.findMany({
+      relationLoadStrategy: "join",
       where: { workspaceId: id },
       include: {
         owner: { select: { id: true, name: true, email: true, image: true } },
@@ -42,7 +43,7 @@ export default async function GoalsPage({ params, searchParams }: GoalsPageProps
   if (!member) redirect("/dashboard");
 
   const canCreate = member.role === "admin" || member.role === "pm";
-  const canDelete = member.role === "admin";
+  const canDelete = member.role === "admin" || member.role === "pm";
 
   return (
     <GoalsList

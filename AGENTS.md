@@ -29,3 +29,18 @@ Replace the custom WebSocket server with a managed real-time service. Recommende
 Until one of the above is wired in, do **not** add features that depend on cross-instance
 WebSocket delivery working correctly in production.
 <!-- END:websocket-scaling-rules -->
+
+<!-- BEGIN:changelog-rules -->
+## Changelog Updates
+
+The public `/changelog` page reads from `lib/changelog.ts` (`CHANGELOG_ENTRIES`).
+
+When shipping user-facing changes (new features, meaningful improvements, or notable bug fixes),
+update `lib/changelog.ts` in the same change:
+
+- Prepend new entries to the top of `CHANGELOG_ENTRIES` so the list stays newest-first.
+- Use clear, user-facing language — do not expose internal refactors, security internals, or
+  infrastructure implementation details.
+- Categorize each item as `"new"`, `"improved"`, or `"fixed"`.
+- Skip pure chores, typos, or internal-only refactors that users would not notice.
+<!-- END:changelog-rules -->

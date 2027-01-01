@@ -99,26 +99,32 @@ export async function POST(request: NextRequest) {
 
   const [recentDone, inProgress, blocked] = await Promise.all([
     prisma.task.findMany({
+      relationLoadStrategy: "join",
       where: {
-        milestone: { goal: { workspaceId } },
+        workspaceId,
         status: "done",
         updatedAt: { gte: twoDaysAgo },
       },
       select: { id: true, title: true, assignees: { select: { user: { select: { name: true } } } }, milestone: { select: { title: true } } },
+      take: 100,
     }),
     prisma.task.findMany({
+      relationLoadStrategy: "join",
       where: {
-        milestone: { goal: { workspaceId } },
+        workspaceId,
         status: { in: ["in_progress", "in_review"] },
       },
       select: { id: true, title: true, status: true, assignees: { select: { user: { select: { name: true } } } }, milestone: { select: { title: true } } },
+      take: 100,
     }),
     prisma.task.findMany({
+      relationLoadStrategy: "join",
       where: {
-        milestone: { goal: { workspaceId } },
+        workspaceId,
         status: "blocked",
       },
       select: { id: true, title: true, blockedReason: true, assignees: { select: { user: { select: { name: true } } } }, milestone: { select: { title: true } } },
+      take: 100,
     }),
   ]);
 

@@ -234,6 +234,23 @@ export async function getUserNotificationPreferences(
 }
 
 /**
+ * Determine whether an in-app notification should be created for a user.
+ * Fails open (returns true) if preferences cannot be read so transient DB
+ * errors never silently drop notifications.
+ */
+export async function shouldCreateInAppNotification(
+  userId: string
+): Promise<boolean> {
+  try {
+    const preferences = await getUserNotificationPreferences(userId);
+    return preferences.inAppEnabled !== false;
+  } catch (err) {
+    console.error("[notification-preferences] Error checking inAppEnabled:", err);
+    return true;
+  }
+}
+
+/**
  * Determine whether an email should be transmitted for a specific notification.
  */
 export async function shouldSendEmailForNotification(
@@ -250,6 +267,15 @@ export async function shouldSendEmailForNotification(
     // 1. Master toggle
     if (!preferences.emailEnabled) {
       return { shouldSend: false, reason: "master_email_disabled", preferences };
+    }
+
+    // 1b. Digest frequency — defer instant emails when user chose daily or weekly digest
+    if (preferences.digestFrequency !== "instant") {
+      return {
+        shouldSend: false,
+        reason: "digest_deferred",
+        preferences,
+      };
     }
 
     // 2. Fine-grained type override (if explicitly specified)

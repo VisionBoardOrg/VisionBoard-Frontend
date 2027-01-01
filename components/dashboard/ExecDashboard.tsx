@@ -85,8 +85,12 @@ export function ExecDashboard({ workspace }: ExecDashboardProps) {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         <div className="bg-white rounded-2xl border border-border p-5 flex flex-col justify-between">
           <div>
-            <div className="text-3xl font-bold text-ink">{workspace._count.members}</div>
-            <div className="text-sm text-muted mt-1">Team members</div>
+            <Link href={`/workspace/${workspace.id}/settings`} className="group block">
+              <div className="text-3xl font-bold text-ink group-hover:text-blue transition-colors">
+                {workspace._count.members}
+              </div>
+              <div className="text-sm text-muted mt-1">Team members</div>
+            </Link>
             <div className="mt-3 space-y-1.5">
               {workspace.members.slice(0, 4).map((m) => (
                 <div key={m.userId} className="flex items-center gap-2 text-xs text-slate">
@@ -120,25 +124,35 @@ export function ExecDashboard({ workspace }: ExecDashboardProps) {
 
         <div className="bg-white rounded-2xl border border-border p-5 flex flex-col justify-between">
           <div>
-            <div className="text-3xl font-bold text-ink">{workspace._count.goals}</div>
-            <div className="text-sm text-muted mt-1">Active goals</div>
+            <Link href={`/workspace/${workspace.id}/goals`} className="group block">
+              <div className="text-3xl font-bold text-ink group-hover:text-blue transition-colors">
+                {workspace._count.goals}
+              </div>
+              <div className="text-sm text-muted mt-1">Active goals</div>
+            </Link>
             {goals.length === 0 ? (
               <p className="mt-3 text-xs text-slate">No active goals yet.</p>
             ) : (
-              <div className="mt-3 space-y-1.5">
+              <div className="mt-3 space-y-1">
                 {goals.slice(0, 3).map((g) => {
                   const h = g.healthScore ?? 0;
                   return (
-                    <div key={g.id} className="flex items-center gap-2">
+                    <Link
+                      key={g.id}
+                      href={`/workspace/${workspace.id}/goals/${g.id}`}
+                      className="flex items-center gap-2 rounded-lg -mx-1.5 px-1.5 py-1 hover:bg-offwhite transition-colors group"
+                    >
                       <div
                         className={`w-2 h-2 rounded-full shrink-0 ${h >= 80 ? "bg-success" : h >= 50 ? "bg-warning" : "bg-danger"}`}
                         aria-hidden="true"
                       />
-                      <span className="text-xs text-slate truncate flex-1">{g.title}</span>
+                      <span className="text-xs text-slate group-hover:text-blue truncate flex-1 transition-colors">
+                        {g.title}
+                      </span>
                       <span className="text-xs font-semibold text-ink shrink-0" title="Goal Health Score">
                         {h}/100 health
                       </span>
-                    </div>
+                    </Link>
                   );
                 })}
               </div>
@@ -154,8 +168,12 @@ export function ExecDashboard({ workspace }: ExecDashboardProps) {
 
         <div className="bg-white rounded-2xl border border-border p-5 flex flex-col justify-between">
           <div>
-            <div className="text-3xl font-bold text-ink">{blockedTasks}</div>
-            <div className="text-sm text-muted mt-1">Blockers across all goals</div>
+            <Link href={`/workspace/${workspace.id}/tasks?status=blocked`} className="group block">
+              <div className="text-3xl font-bold text-ink group-hover:text-blue transition-colors">
+                {blockedTasks}
+              </div>
+              <div className="text-sm text-muted mt-1">Blockers across all goals</div>
+            </Link>
             <div className="mt-2 text-xs text-slate">
               {blockedTasks === 0
                 ? "No blockers — great execution!"

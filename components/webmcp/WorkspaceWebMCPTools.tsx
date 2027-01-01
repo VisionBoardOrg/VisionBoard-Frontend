@@ -20,11 +20,29 @@ import { getWebMCPModelContext } from "@/lib/webmcp/init";
 
 interface Props {
   workspaceId: string;
+  userId?: string;
 }
 
-export function WorkspaceWebMCPTools({ workspaceId }: Props) {
+export function WorkspaceWebMCPTools({ workspaceId, userId }: Props) {
   useEffect(() => {
     let cancelled = false;
+    let cachedUserId: string | undefined = userId;
+
+    async function resolveCurrentUserId(): Promise<string | null> {
+      if (cachedUserId) return cachedUserId;
+      try {
+        const res = await fetch("/api/auth/session");
+        if (!res.ok) return null;
+        const data = (await res.json()) as { user?: { id?: string } };
+        if (data?.user?.id) {
+          cachedUserId = data.user.id;
+          return cachedUserId;
+        }
+      } catch {
+        // Ignore network errors
+      }
+      return null;
+    }
 
     async function register() {
       const mc = await getWebMCPModelContext();
@@ -183,10 +201,19 @@ export function WorkspaceWebMCPTools({ workspaceId }: Props) {
           async execute({ status }: { status?: string }) {
             const url = new URL("/api/tasks", window.location.origin);
             url.searchParams.set("workspaceId", workspaceId);
-            const res = await fetch(url.toString());
+            const [res, currentUserId] = await Promise.all([
+              fetch(url.toString()),
+              resolveCurrentUserId(),
+            ]);
             if (!res.ok) {
               return {
                 content: [{ type: "text" as const, text: `Failed to fetch tasks: ${res.statusText}` }],
+                isError: true,
+              };
+            }
+            if (!currentUserId) {
+              return {
+                content: [{ type: "text" as const, text: "Unable to resolve current user session." }],
                 isError: true,
               };
             }
@@ -198,9 +225,21 @@ export function WorkspaceWebMCPTools({ workspaceId }: Props) {
                 priority: string;
                 dueDate?: string;
                 blockedReason?: string;
+                assigneeId?: string | null;
+                assignees?: Array<{
+                  userId?: string;
+                  user?: { id?: string };
+                }>;
               }[];
             };
-            let tasks = data.tasks ?? [];
+            let tasks = (data.tasks ?? []).filter(
+              (t) =>
+                t.assigneeId === currentUserId ||
+                (Array.isArray(t.assignees) &&
+                  t.assignees.some(
+                    (a) => a.userId === currentUserId || a.user?.id === currentUserId
+                  ))
+            );
             if (status) tasks = tasks.filter((t) => t.status === status);
             if (!tasks.length) {
               return {
@@ -208,7 +247,7 @@ export function WorkspaceWebMCPTools({ workspaceId }: Props) {
                   {
                     type: "text" as const,
                     text: status
-                      ? `No tasks with status "${status}".`
+                      ? `No tasks assigned to you with status "${status}".`
                       : "No tasks assigned to you.",
                   },
                 ],
@@ -217,7 +256,7 @@ export function WorkspaceWebMCPTools({ workspaceId }: Props) {
             const text = tasks
               .map(
                 (t) =>
-                  `• [${t.status.toUpperCase()}] ${t.title} (${t.priority} priority)${
+                  `• [${t.status.toUpperCase()}] ${t.title} (id: ${t.id}, ${t.priority} priority)${
                     t.dueDate
                       ? ` — due ${new Date(t.dueDate).toLocaleDateString()}`
                       : ""
@@ -312,7 +351,7 @@ export function WorkspaceWebMCPTools({ workspaceId }: Props) {
       cancelled = true;
       cleanup?.();
     };
-  }, [workspaceId]);
+  }, [workspaceId, userId]);
 
   // Renders nothing — pure side-effect component
   return null;

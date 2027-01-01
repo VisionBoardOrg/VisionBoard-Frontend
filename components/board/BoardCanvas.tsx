@@ -2,6 +2,7 @@
 
 import { useState, useRef, useCallback, useMemo, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import {
   DndContext,
   type DragEndEvent,
@@ -13,12 +14,24 @@ import {
 } from "@dnd-kit/core";
 import { BoardCard } from "./BoardCard";
 import { BoardToolbar } from "./BoardToolbar";
-import { CardDetailPanel } from "./CardDetailPanel";
 import { LiveCursorsCanvas } from "./LiveCursorsCanvas";
 import { BoardLayoutSidePanel, type BoardLayoutMode } from "./BoardLayoutSidePanel";
-import { KanbanView, KANBAN_GROUPS } from "./KanbanView";
-import { NLCommandBar } from "./NLCommandBar";
 import { Kanban, RotateCcw, X, WifiOff, RefreshCw } from "lucide-react";
+
+const KanbanView = dynamic(
+  () => import("./KanbanView").then((m) => ({ default: m.KanbanView })),
+  { ssr: false }
+);
+const CardDetailPanel = dynamic(
+  () => import("./CardDetailPanel").then((m) => ({ default: m.CardDetailPanel })),
+  { ssr: false }
+);
+const NLCommandBar = dynamic(
+  () => import("./NLCommandBar").then((m) => ({ default: m.NLCommandBar })),
+  { ssr: false }
+);
+
+const KANBAN_COLUMN_COUNT = 4;
 import type {
   BoardItemFull,
   GoalSimple,
@@ -2008,7 +2021,7 @@ export function BoardCanvas({
           changeLayoutMode(newLayout);
           setLayoutSidePanelOpen(false);
         }}
-        columnCount={KANBAN_GROUPS.length}
+        columnCount={KANBAN_COLUMN_COUNT}
         totalItemsCount={items.length}
       />
 

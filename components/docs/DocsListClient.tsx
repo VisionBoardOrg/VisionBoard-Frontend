@@ -21,6 +21,8 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { ImportDocButton } from "@/components/docs/ImportDocButton";
+import { motion } from "motion/react";
+import { MOTION_SPRING } from "@/lib/motion";
 import { useConfirm } from "@/context/ConfirmContext";
 import { useToast } from "@/context/ToastContext";
 import { useModalA11y } from "@/hooks/useModalA11y";
@@ -422,17 +424,26 @@ export function DocsListClient({
               key={tab.id}
               type="button"
               role="tab"
+              data-pill-tab=""
               aria-selected={isActive}
               onClick={() => setActiveFilter(tab.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 isActive
-                  ? "bg-blue text-white"
+                  ? "text-white"
                   : "bg-white border border-border text-slate hover:bg-offwhite"
               }`}
             >
-              <span>{tab.label}</span>
+              {isActive && (
+                <motion.span
+                  layoutId="docs-filter-active-pill"
+                  transition={MOTION_SPRING.snappy}
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-lg bg-blue shadow-xs"
+                />
+              )}
+              <span className="relative z-10">{tab.label}</span>
               <span
-                className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                className={`relative z-10 text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
                   isActive ? "bg-white/20 text-white" : "bg-offwhite text-muted"
                 }`}
               >

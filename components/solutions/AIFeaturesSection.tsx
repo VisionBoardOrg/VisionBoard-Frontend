@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { Bot, Sliders, LineChart, MessageSquareCode } from "lucide-react";
 
 interface AICard {
@@ -79,9 +80,12 @@ export default function AIFeaturesSection() {
                   </p>
                 </div>
 
-                <div className="pt-6 mt-4 border-t border-slate-800/80 flex items-center text-xs font-semibold text-cyan-400 group-hover:text-cyan-300">
+                <Link
+                  href="/features"
+                  className="pt-6 mt-4 border-t border-slate-800/80 flex items-center text-xs font-semibold text-cyan-400 hover:text-cyan-300 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 rounded-md cursor-pointer"
+                >
                   Explore AI feature &rarr;
-                </div>
+                </Link>
               </div>
             ))}
           </div>

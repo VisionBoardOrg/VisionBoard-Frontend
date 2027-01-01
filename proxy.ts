@@ -28,7 +28,7 @@ import { buildCsp } from "@/lib/csp";
 import { getSafeCallbackUrl } from "@/lib/safe-redirect";
 
 // Routes that require user authentication
-const PROTECTED_PREFIXES = ["/dashboard", "/workspace", "/onboarding"];
+const PROTECTED_PREFIXES = ["/dashboard", "/workspace", "/onboarding", "/account"];
 // Routes that authenticated users should not see
 const AUTH_ROUTES = ["/auth/login", "/auth/register"];
 

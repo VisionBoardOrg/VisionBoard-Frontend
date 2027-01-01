@@ -150,9 +150,9 @@ export function TeamMemberRow({
     );
   }
 
-  return (
-    <details className="group rounded-xl border border-border overflow-hidden bg-white">
-      <summary className="flex items-center gap-3 p-3.5 cursor-pointer hover:bg-offwhite transition-colors list-none">
+  if (!canEditRole) {
+    return (
+      <div className="flex items-center gap-3 p-3.5 rounded-xl border border-border bg-white">
         {avatar}
         <div className="flex-1 min-w-0">
           <div className="text-sm font-medium text-ink truncate">
@@ -171,11 +171,7 @@ export function TeamMemberRow({
           <button
             type="button"
             disabled={removing}
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              void handleRemove();
-            }}
+            onClick={() => void handleRemove()}
             aria-label={`Remove ${displayName} from workspace`}
             title={`Remove ${displayName}`}
             className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-semibold text-danger hover:bg-red-50 disabled:opacity-50 transition-colors cursor-pointer shrink-0"
@@ -188,15 +184,38 @@ export function TeamMemberRow({
             <span className="hidden sm:inline">Remove</span>
           </button>
         )}
-        {canEditRole && (
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative rounded-xl border border-border overflow-hidden bg-white">
+      <details className="group">
+        <summary
+          className={`flex items-center gap-3 p-3.5 cursor-pointer hover:bg-offwhite transition-colors list-none ${
+            canRemove ? "pr-14 sm:pr-24" : ""
+          }`}
+        >
+          {avatar}
+          <div className="flex-1 min-w-0">
+            <div className="text-sm font-medium text-ink truncate">
+              {member.user.name || member.user.email}
+            </div>
+            <div className="text-xs text-muted truncate">{member.user.email}</div>
+          </div>
+          <span
+            className={`text-xs px-2 py-0.5 rounded-full font-medium shrink-0 ${
+              ROLE_COLORS[memberRole] ?? "bg-slate-100 text-slate-600"
+            }`}
+          >
+            {ROLE_LABELS[memberRole] ?? memberRole}
+          </span>
           <ChevronRight
             size={14}
             className="text-muted group-open:rotate-90 transition-transform ml-0.5 shrink-0"
             aria-hidden="true"
           />
-        )}
-      </summary>
-      {canEditRole && (
+        </summary>
         <div className="border-t border-border px-4 py-4 bg-offwhite/40">
           <RoleSwitcher
             workspaceId={workspaceId}
@@ -208,7 +227,24 @@ export function TeamMemberRow({
             targetName={displayName}
           />
         </div>
+      </details>
+      {canRemove && (
+        <button
+          type="button"
+          disabled={removing}
+          onClick={() => void handleRemove()}
+          aria-label={`Remove ${displayName} from workspace`}
+          title={`Remove ${displayName}`}
+          className="absolute right-3 top-4 inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-semibold text-danger hover:bg-red-50 disabled:opacity-50 transition-colors cursor-pointer shrink-0"
+        >
+          {removing ? (
+            <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+          ) : (
+            <UserMinus size={12} aria-hidden="true" />
+          )}
+          <span className="hidden sm:inline">Remove</span>
+        </button>
       )}
-    </details>
+    </div>
   );
 }

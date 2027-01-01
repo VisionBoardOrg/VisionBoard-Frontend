@@ -242,7 +242,7 @@ export function CommandPalette({
               title: "New Task",
               subtitle: "Create a task in My Tasks",
               icon: Plus,
-              run: () => navTo(`/workspace/${workspaceId}/tasks`),
+              run: () => navTo(`/workspace/${workspaceId}/tasks?new=1`),
             },
             {
               key: "create-goal",

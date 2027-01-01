@@ -28,8 +28,8 @@
   --color-danger: #DC2626;
 
   /* Layout / Shadows */
-  --shadow-primary: 0 2px 8px rgba(37,99,235,0.32);
-  --shadow-icon: 0 2px 8px rgba(37,99,235,0.28);
+  --shadow-primary: 0 2px 8px rgba(37, 99, 235, 0.32);
+  --shadow-icon: 0 2px 8px rgba(37, 99, 235, 0.28);
 }
 
 /* Viewport-wide color-scheme and browser UI theming */
@@ -56,6 +56,7 @@ textarea {
 
 /* Customizable native <select> progressive enhancement (branded-select-styling) */
 @supports (appearance: base-select) {
+
   select.base-select,
   select.base-select::picker(select) {
     appearance: base-select;
@@ -64,6 +65,7 @@ textarea {
 
 /* Prevent iOS Safari auto-zoom on form controls by keeping mobile font-size >= 16px (forms §5) */
 @media (max-width: 640px) and (pointer: coarse) {
+
   input:not([type="checkbox"]):not([type="radio"]),
   select,
   textarea {
@@ -72,11 +74,18 @@ textarea {
 }
 
 /* Balanced headings & orphan-preventing body copy */
-h1, h2, h3, h4, h5, h6 {
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
   text-wrap: balance;
 }
 
-p, li, blockquote {
+p,
+li,
+blockquote {
   text-wrap: pretty;
 }
 
@@ -145,13 +154,23 @@ details:not([open])::details-content {
 }
 
 @keyframes reveal-fade-start {
-  from { --fade-start: 0px; }
-  to   { --fade-start: var(--fade-size, 2.5rem); }
+  from {
+    --fade-start: 0px;
+  }
+
+  to {
+    --fade-start: var(--fade-size, 2.5rem);
+  }
 }
 
 @keyframes hide-fade-end {
-  from { --fade-end: var(--fade-size, 2.5rem); }
-  to   { --fade-end: 0px; }
+  from {
+    --fade-end: var(--fade-size, 2.5rem);
+  }
+
+  to {
+    --fade-end: 0px;
+  }
 }
 
 .tablist-scroller {
@@ -163,13 +182,11 @@ details:not([open])::details-content {
 
 @supports (animation-timeline: scroll()) {
   .tablist-scroller {
-    mask-image: linear-gradient(
-      to right,
-      transparent,
-      black var(--fade-start),
-      black calc(100% - var(--fade-end)),
-      transparent
-    );
+    mask-image: linear-gradient(to right,
+        transparent,
+        black var(--fade-start),
+        black calc(100% - var(--fade-end)),
+        transparent);
     animation:
       reveal-fade-start linear both,
       hide-fade-end linear both;
@@ -180,13 +197,11 @@ details:not([open])::details-content {
   }
 
   .tablist-scroller:dir(rtl) {
-    mask-image: linear-gradient(
-      to left,
-      transparent,
-      black var(--fade-start),
-      black calc(100% - var(--fade-end)),
-      transparent
-    );
+    mask-image: linear-gradient(to left,
+        transparent,
+        black var(--fade-start),
+        black calc(100% - var(--fade-end)),
+        transparent);
   }
 }
 
@@ -195,7 +210,7 @@ details:not([open])::details-content {
   flex: none;
 }
 
-[role="tab"][aria-selected="true"]::after {
+[role="tab"]:not([data-pill-tab])[aria-selected="true"]::after {
   content: "";
   position: absolute;
   inset-inline: 0;
@@ -212,8 +227,13 @@ details:not([open])::details-content {
 }
 
 @keyframes drawer-backdrop-fade {
-  from { --drawer-backdrop: 1; }
-  to   { --drawer-backdrop: 0; }
+  from {
+    --drawer-backdrop: 1;
+  }
+
+  to {
+    --drawer-backdrop: 0;
+  }
 }
 
 @supports (animation-timeline: scroll()) {
@@ -240,8 +260,13 @@ details:not([open])::details-content {
 
 /* Marquee animation moved from inline <style> so CSP does not require unsafe-inline */
 @keyframes marquee {
-  0% { transform: translateX(0%); }
-  100% { transform: translateX(-50%); }
+  0% {
+    transform: translateX(0%);
+  }
+
+  100% {
+    transform: translateX(-50%);
+  }
 }
 
 .animate-marquee {
@@ -263,7 +288,9 @@ details:not([open])::details-content {
 }
 
 @keyframes truncated {
-  from, to {
+
+  from,
+  to {
     --truncated: 1;
   }
 }
@@ -283,26 +310,28 @@ details:not([open])::details-content {
 }
 
 @container style(--truncated: 1) {
-  .single-line-reveal > span {
+  .single-line-reveal>span {
     text-decoration: underline dotted;
     text-underline-offset: 3px;
   }
 }
 
-.single-line-reveal.truncated > span {
+.single-line-reveal.truncated>span {
   text-decoration: underline dotted;
   text-underline-offset: 3px;
 }
 
 @media (prefers-reduced-motion: no-preference) {
+
   .single-line-reveal:is(:hover, :focus-visible),
   .group:is(:hover, :focus-visible) .single-line-reveal {
     text-overflow: clip;
   }
 
   @container style(--truncated: 1) {
-    .single-line-reveal:is(:hover, :focus-visible) > span,
-    .group:is(:hover, :focus-visible) .single-line-reveal > span {
+
+    .single-line-reveal:is(:hover, :focus-visible)>span,
+    .group:is(:hover, :focus-visible) .single-line-reveal>span {
       display: inline-block;
       margin-inline-start: 100%;
       translate: calc(1px - 100%);
@@ -311,14 +340,14 @@ details:not([open])::details-content {
         translate calc(var(--scroll-width, 200) * 10ms) ease-in;
     }
 
-    .single-line-reveal:is(:hover, :focus-visible):dir(rtl) > span,
-    .group:is(:hover, :focus-visible) .single-line-reveal:dir(rtl) > span {
+    .single-line-reveal:is(:hover, :focus-visible):dir(rtl)>span,
+    .group:is(:hover, :focus-visible) .single-line-reveal:dir(rtl)>span {
       translate: calc(100% - 1px);
     }
   }
 
-  .single-line-reveal.truncated:is(:hover, :focus-visible) > span,
-  .group:is(:hover, :focus-visible) .single-line-reveal.truncated > span {
+  .single-line-reveal.truncated:is(:hover, :focus-visible)>span,
+  .group:is(:hover, :focus-visible) .single-line-reveal.truncated>span {
     display: inline-block;
     margin-inline-start: 100%;
     translate: calc(1px - 100%);
@@ -327,8 +356,8 @@ details:not([open])::details-content {
       translate calc(var(--scroll-width, 200) * 10ms) ease-in;
   }
 
-  .single-line-reveal.truncated:is(:hover, :focus-visible):dir(rtl) > span,
-  .group:is(:hover, :focus-visible) .single-line-reveal.truncated:dir(rtl) > span {
+  .single-line-reveal.truncated:is(:hover, :focus-visible):dir(rtl)>span,
+  .group:is(:hover, :focus-visible) .single-line-reveal.truncated:dir(rtl)>span {
     translate: calc(100% - 1px);
   }
 }
@@ -342,7 +371,7 @@ details:not([open])::details-content {
     --expanded-max-inline-size: 24rem;
   }
 
-  & > span {
+  &>span {
     display: block;
     white-space: nowrap;
     overflow: hidden;
@@ -389,23 +418,116 @@ details:not([open])::details-content {
   }
 }
 
-/* Top-layer entry/exit transitions (animate-to-from-top-layer) */
+/* Top-layer entry/exit transitions (fallback when Genie WebGL is inactive) */
 @media (prefers-reduced-motion: no-preference) {
-  dialog:not(.mobile-nav-drawer) {
+  dialog:not(.mobile-nav-drawer):not([data-genie-animating]) {
     opacity: 0;
     scale: 0.96;
     transition: opacity 0.18s ease-out, scale 0.18s ease-out, display 0.18s ease-out, overlay 0.18s ease-out;
     transition-behavior: allow-discrete;
   }
 
-  dialog:not(.mobile-nav-drawer)[open] {
+  dialog:not(.mobile-nav-drawer):not([data-genie-animating])[open] {
     opacity: 1;
     scale: 1;
+
     @starting-style {
       opacity: 0;
       scale: 0.96;
     }
   }
+
+  /* macOS-style Genie morph for trigger-anchored panels & dialogs */
+  dialog.genie-dialog {
+    transform-origin: var(--genie-origin-x, 50%) var(--genie-origin-y, 0%);
+    opacity: 0;
+    transform: translateY(-10px) scale(0.82, 0.72);
+    clip-path: inset(0 8% 12% 8% round 20px);
+    transition:
+      opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+      clip-path 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+      display 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+      overlay 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+    transition-behavior: allow-discrete;
+  }
+
+  dialog.genie-dialog[open] {
+    opacity: 1;
+    transform: translateY(0) scale(1, 1);
+    clip-path: inset(0 0 0 0 round 16px);
+
+    @starting-style {
+      opacity: 0;
+      transform: translateY(-12px) scale(0.76, 0.62);
+      clip-path: inset(0 12% 18% 12% round 28px);
+    }
+  }
+
+  dialog.genie-dialog::backdrop {
+    opacity: 0;
+    transition:
+      opacity 0.24s ease-out,
+      display 0.24s ease-out,
+      overlay 0.24s ease-out;
+    transition-behavior: allow-discrete;
+  }
+
+  dialog.genie-dialog[open]::backdrop {
+    opacity: 1;
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
+  /* Genie drawer morph (AI Copilot anchored to bottom-right launcher) */
+  .genie-drawer {
+    transform-origin: bottom right;
+    transition:
+      transform 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+      clip-path 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0.38s;
+  }
+}
+
+/* Always apply open/closed visibility & transform regardless of motion preference */
+.genie-drawer[data-open="false"] {
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(36px, 28px) scale(0.32, 0.22) skewX(-4deg);
+  clip-path: inset(12% 0 0 18% round 32px);
+  pointer-events: none;
+}
+
+.genie-drawer[data-open="true"] {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(0, 0) scale(1, 1) skewX(0deg);
+  clip-path: inset(0 0 0 0 round 0px);
+  pointer-events: auto;
+}
+
+/* Force clean 1:1 layout during synchronous Genie texture capture */
+dialog[data-genie-capturing] {
+  opacity: 1 !important;
+  scale: 1 !important;
+  transition: none !important;
+}
+
+/* Hide live DOM <dialog> & native backdrop while the GPU WebGL Genie mesh animates */
+dialog[data-genie-animating] {
+  opacity: 0 !important;
+  scale: 1 !important;
+  transition: none !important;
+  pointer-events: none !important;
+}
+
+dialog[data-genie-animating]::backdrop {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  transition: none !important;
 }
 
 /* Native <progress> bar, .progress-ring, and .loading-spinner (progress, progress-ring, spinner) */
@@ -451,10 +573,8 @@ progress.progress-ring {
   width: var(--size);
   height: var(--size);
   border-radius: 50%;
-  background: conic-gradient(
-    var(--fill-color) calc(var(--value, 0) * 1%),
-    var(--track-color) 0
-  );
+  background: conic-gradient(var(--fill-color) calc(var(--value, 0) * 1%),
+      var(--track-color) 0);
   transition: --value 0s ease-in-out;
 }
 
@@ -485,15 +605,13 @@ progress.progress-ring::-moz-progress-bar {
 
 @supports not (background-clip: border-area) {
   progress.progress-ring {
-    mask-image: radial-gradient(
-      transparent calc(50% - var(--thickness)),
-      black calc(50% - var(--thickness) + 0.5px)
-    );
+    mask-image: radial-gradient(transparent calc(50% - var(--thickness)),
+        black calc(50% - var(--thickness) + 0.5px));
     border: 0;
   }
 }
 
-/* Native Switch (<input type="checkbox" switch>) */
+/* Native Switch (<input type="checkbox" switch>) with crisp spring thumb physics */
 input[type="checkbox"].native-switch {
   appearance: none;
   position: relative;
@@ -502,7 +620,7 @@ input[type="checkbox"].native-switch {
   border-radius: 9999px;
   background-color: #CBD5E1;
   border: 1px solid transparent;
-  transition: background-color 0.2s ease;
+  transition: background-color 0.22s ease;
   cursor: pointer;
   flex-shrink: 0;
 }
@@ -517,7 +635,22 @@ input[type="checkbox"].native-switch::after {
   border-radius: 50%;
   background-color: #FFFFFF;
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
-  transition: translate 0.2s ease;
+  transition:
+    translate 0.32s cubic-bezier(0.34, 1.56, 0.64, 1),
+    scale 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  input[type="checkbox"].native-switch::after {
+    transition-timing-function:
+      linear(0, 0.36 9%, 0.78 22%, 1.03 36%, 1.09 46%, 1.05 59%, 0.99 76%, 1 100%),
+      cubic-bezier(0.34, 1.56, 0.64, 1);
+    transition-duration: 0.38s, 0.18s;
+  }
+}
+
+input[type="checkbox"].native-switch:active::after {
+  scale: 1.14 0.92;
 }
 
 input[type="checkbox"].native-switch:checked {
@@ -532,6 +665,35 @@ input[type="checkbox"].native-switch:dir(rtl):checked::after {
   translate: -1.25rem 0;
 }
 
+/* Global Radio Button Spring Feedback */
+@keyframes radio-spring-pop {
+  0% {
+    scale: 0.88;
+  }
+
+  55% {
+    scale: 1.14;
+  }
+
+  100% {
+    scale: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  input[type="radio"] {
+    transition: scale 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  input[type="radio"]:active:not(:disabled) {
+    scale: 0.9;
+  }
+
+  input[type="radio"]:checked {
+    animation: radio-spring-pop 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+}
+
 /* CSS-generated decorative breadcrumb dividers (breadcrumbs guide) */
 .breadcrumb-list {
   display: flex;
@@ -542,13 +704,13 @@ input[type="checkbox"].native-switch:dir(rtl):checked::after {
   padding: 0;
 }
 
-.breadcrumb-list > li {
+.breadcrumb-list>li {
   display: inline-flex;
   align-items: center;
   min-width: 0;
 }
 
-.breadcrumb-list > li + li::before {
+.breadcrumb-list>li+li::before {
   content: "/" / "";
   margin-inline: 0.375rem;
   color: var(--color-muted);
@@ -607,6 +769,7 @@ select:disabled {
 
 /* Respect user motion preferences globally (WCAG 2.2.2 / 2.3.3) while keeping spinners perceptibly active (spinner guide) */
 @media (prefers-reduced-motion: reduce) {
+
   *:not(.animate-spin):not(.loading-spinner),
   *:not(.animate-spin):not(.loading-spinner)::before,
   *:not(.animate-spin):not(.loading-spinner)::after {
@@ -624,8 +787,15 @@ select:disabled {
 
 /* Board panel slide-in animation — defined here once to avoid per-mount style injection */
 @keyframes slideInPanel {
-  from { transform: translateX(100%); opacity: 0; }
-  to   { transform: translateX(0);   opacity: 1; }
+  from {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
 }
 
 /* Accessible native scrollbar */

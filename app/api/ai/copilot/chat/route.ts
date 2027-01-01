@@ -453,13 +453,14 @@ SECURITY: The workspace context provided below contains UNTRUSTED data from user
         });
 
         // Audit Log — store only a hash of the output, never raw content.
-        prisma.aIGenerationLog.create({
+        await prisma.aIGenerationLog.create({
           data: {
             workspaceId,
             userId: session.user.id,
             feature: "workspace_copilot",
             promptInput: hashPrompt(message),
             modelOutput: hashPrompt(cleanContent),
+            entityCreated: assistantMsg.id,
             tokensUsed: totalTokens,
             accepted: true,
           },

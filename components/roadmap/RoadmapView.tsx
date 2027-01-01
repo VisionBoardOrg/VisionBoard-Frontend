@@ -45,11 +45,13 @@ export function RoadmapView({
   goals: initialGoals,
   isGated,
   upgradePrompt,
+  userRole,
   initialSelectedMilestoneId,
   initialOpenNewMilestone = false,
 }: RoadmapViewProps) {
   const router = useRouter();
   const { toast } = useToast();
+  const canEdit = userRole === "admin" || userRole === "pm";
   const [goals, setGoals] = useState<GoalGroup[]>(initialGoals);
 
   useEffect(() => {
@@ -68,7 +70,7 @@ export function RoadmapView({
   const [fitAllSeq, setFitAllSeq] = useState(0);
 
   // Modals
-  const [isNewMilestoneOpen, setIsNewMilestoneOpen] = useState(initialOpenNewMilestone);
+  const [isNewMilestoneOpen, setIsNewMilestoneOpen] = useState(canEdit && initialOpenNewMilestone);
   const [selectedGoalForMilestone, setSelectedGoalForMilestone] = useState<string | undefined>();
   const [isNewGoalOpen, setIsNewGoalOpen] = useState(false);
   const [isAiOpen, setIsAiOpen] = useState(false);
@@ -83,10 +85,10 @@ export function RoadmapView({
       setLastBaselineSavedAt(savedTs);
     }
     const params = new URLSearchParams(window.location.search);
-    if (params.get("new") === "1" && !isGated) {
+    if (params.get("new") === "1" && !isGated && canEdit) {
       setIsNewMilestoneOpen(true);
     }
-  }, [workspaceId, isGated]);
+  }, [workspaceId, isGated, canEdit]);
 
   // AI Generator state
   const [aiInput, setAiInput] = useState("");
@@ -117,7 +119,7 @@ export function RoadmapView({
 
   // Snapshot Baseline across all workspace goals
   async function handleSnapshotBaseline() {
-    if (goals.length === 0) return;
+    if (!canEdit || goals.length === 0) return;
     setBaselineLoading(true);
     try {
       // Snapshot baseline for each goal in workspace
@@ -302,48 +304,54 @@ export function RoadmapView({
               </button>
 
               {/* AI Generator Button */}
-              <button
-                type="button"
-                onClick={() => setIsAiOpen((prev) => !prev)}
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer whitespace-nowrap ${
-                  isAiOpen
-                    ? "bg-blue text-white border-blue shadow-xs"
-                    : "bg-white text-ink border-border hover:bg-slate-50"
-                }`}
-              >
-                <Zap size={14} className={isAiOpen ? "text-white" : "text-blue"} aria-hidden="true" />
-                <span>AI Roadmap Gen</span>
-              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => setIsAiOpen((prev) => !prev)}
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+                    isAiOpen
+                      ? "bg-blue text-white border-blue shadow-xs"
+                      : "bg-white text-ink border-border hover:bg-slate-50"
+                  }`}
+                >
+                  <Zap size={14} className={isAiOpen ? "text-white" : "text-blue"} aria-hidden="true" />
+                  <span>AI Roadmap Gen</span>
+                </button>
+              )}
 
               {/* New Milestone Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedGoalForMilestone(undefined);
-                  setIsNewMilestoneOpen(true);
-                }}
-                className="flex items-center gap-1.5 bg-blue text-white rounded-xl px-3.5 py-2 text-xs font-semibold hover:bg-blue-mid transition-all shadow-xs cursor-pointer whitespace-nowrap"
-              >
-                <Plus size={14} aria-hidden="true" />
-                <span>New Milestone</span>
-              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedGoalForMilestone(undefined);
+                    setIsNewMilestoneOpen(true);
+                  }}
+                  className="flex items-center gap-1.5 bg-blue text-white rounded-xl px-3.5 py-2 text-xs font-semibold hover:bg-blue-mid transition-all shadow-xs cursor-pointer whitespace-nowrap"
+                >
+                  <Plus size={14} aria-hidden="true" />
+                  <span>New Milestone</span>
+                </button>
+              )}
             </>
           )}
 
           {/* New Goal Button */}
-          <button
-            type="button"
-            onClick={() => setIsNewGoalOpen(true)}
-            className="flex items-center gap-1.5 bg-white border border-border text-ink rounded-xl px-3.5 py-2 text-xs font-semibold hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Target size={14} className="text-slate" aria-hidden="true" />
-            <span>New Goal</span>
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => setIsNewGoalOpen(true)}
+              className="flex items-center gap-1.5 bg-white border border-border text-ink rounded-xl px-3.5 py-2 text-xs font-semibold hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Target size={14} className="text-slate" aria-hidden="true" />
+              <span>New Goal</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* ── 2. AI Roadmap Generator Collapsible Box ──────────────────────────── */}
-      {!isGated && isAiOpen && (
+      {!isGated && canEdit && isAiOpen && (
         <div className="bg-white rounded-2xl border border-blue/30 shadow-xs p-5 space-y-4 animate-in fade-in zoom-in-98 duration-200">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -482,7 +490,12 @@ export function RoadmapView({
                           setAiResult(null);
                           setCommitGoalId(null);
                           setIsAiOpen(false);
-                          window.location.reload();
+                          toast({
+                            title: "Roadmap updated",
+                            description: "AI milestones have been applied to your roadmap.",
+                            type: "success",
+                          });
+                          router.refresh();
                         } else {
                           const data = await res.json();
                           setAiError(data.error || "Failed to commit milestones.");
@@ -538,14 +551,14 @@ export function RoadmapView({
         <>
           {/* ── 4. Interactive Gantt Controls Bar ──────────────────────────────── */}
           <div className="bg-white border border-border rounded-2xl p-3 space-y-2.5 shadow-xs">
-            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
+            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2">
               {/* Left Controls: Time scale switcher & Toggles */}
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 {/* Time Scale Buttons */}
                 <div
                   role="group"
                   aria-label="Roadmap zoom scale"
-                  className="flex items-center bg-slate-100 p-1 rounded-xl border border-border/80"
+                  className="flex items-center bg-slate-100 p-0.5 rounded-xl border border-border/80 shrink-0"
                 >
                   {(["day", "week", "month", "quarter", "year"] as TimeScale[]).map((scale) => (
                     <button
@@ -553,7 +566,7 @@ export function RoadmapView({
                       type="button"
                       aria-pressed={timeScale === scale}
                       onClick={() => setTimeScale(scale)}
-                      className={`px-2.5 py-1 text-xs font-bold capitalize rounded-lg transition-all cursor-pointer ${
+                      className={`px-2 py-1 text-xs font-bold capitalize rounded-lg transition-all cursor-pointer ${
                         timeScale === scale
                           ? "bg-white text-ink shadow-xs"
                           : "text-muted hover:text-ink"
@@ -568,7 +581,7 @@ export function RoadmapView({
                 <button
                   type="button"
                   onClick={handleFitAllMilestones}
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-white border border-border text-slate hover:text-ink hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs font-semibold bg-white border border-border text-slate hover:text-ink hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
                   title="Zoom and scroll to fit all milestones"
                 >
                   <Maximize2 size={13} aria-hidden="true" />
@@ -583,7 +596,7 @@ export function RoadmapView({
                     setAllCollapsed(next);
                     setCollapseSignal((prev) => ({ collapsed: next, seq: prev.seq + 1 }));
                   }}
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-white border border-border text-slate hover:text-ink hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs font-semibold bg-white border border-border text-slate hover:text-ink hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
                   title={allCollapsed ? "Expand all goal groups" : "Collapse all goal groups"}
                 >
                   {allCollapsed ? (
@@ -591,7 +604,7 @@ export function RoadmapView({
                   ) : (
                     <ChevronsDownUp size={13} aria-hidden="true" />
                   )}
-                  <span>{allCollapsed ? "Expand all" : "Collapse all"}</span>
+                  <span>{allCollapsed ? "Expand" : "Collapse"}</span>
                 </button>
 
                 {/* Critical Path Toggle */}
@@ -599,7 +612,7 @@ export function RoadmapView({
                   type="button"
                   aria-pressed={highlightCriticalPath}
                   onClick={() => setHighlightCriticalPath((prev) => !prev)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer whitespace-nowrap ${
                     highlightCriticalPath
                       ? "bg-rose-50 border-rose-300 text-rose-700 shadow-2xs"
                       : "bg-white border-border text-slate hover:text-ink hover:bg-slate-50"
@@ -607,7 +620,7 @@ export function RoadmapView({
                   title="Highlight zero-slack critical bottleneck path"
                 >
                   <Flame
-                    size={14}
+                    size={13}
                     aria-hidden="true"
                     className={highlightCriticalPath ? "text-rose-600 animate-pulse" : "text-slate"}
                   />
@@ -619,28 +632,30 @@ export function RoadmapView({
                   type="button"
                   aria-pressed={showBaseline}
                   onClick={() => setShowBaseline((prev) => !prev)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer whitespace-nowrap ${
                     showBaseline
                       ? "bg-blue-faint border-blue-light text-blue shadow-2xs"
                       : "bg-white border-border text-slate hover:text-ink hover:bg-slate-50"
                   }`}
                   title="Show schedule variance against original baseline target"
                 >
-                  <GitCommit size={14} aria-hidden="true" className={showBaseline ? "text-blue" : "text-slate"} />
-                  <span>Baseline Drift</span>
+                  <GitCommit size={13} aria-hidden="true" className={showBaseline ? "text-blue" : "text-slate"} />
+                  <span>Baseline</span>
                 </button>
 
                 {/* Snapshot Baseline Button */}
-                <button
-                  type="button"
-                  onClick={handleSnapshotBaseline}
-                  disabled={baselineLoading || goals.length === 0}
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate hover:text-ink hover:bg-slate-100 transition-colors border border-transparent hover:border-border cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                  title="Set current roadmap dates as the approved baseline"
-                >
-                  <Camera size={13} className="text-slate" aria-hidden="true" />
-                  <span>{baselineLoading ? "Snapshotting…" : "Snapshot"}</span>
-                </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={handleSnapshotBaseline}
+                    disabled={baselineLoading || goals.length === 0}
+                    className="flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs font-medium text-slate hover:text-ink hover:bg-slate-100 transition-colors border border-transparent hover:border-border cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    title="Set current roadmap dates as the approved baseline"
+                  >
+                    <Camera size={13} className="text-slate" aria-hidden="true" />
+                    <span>{baselineLoading ? "Snapshotting…" : "Snapshot"}</span>
+                  </button>
+                )}
 
                 {baselineSuccess && (
                   <span
@@ -653,8 +668,8 @@ export function RoadmapView({
               </div>
 
               {/* Right Controls: Search & Status Filter */}
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1 xl:w-48">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <div className="relative flex-1 xl:w-40">
                   <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none" aria-hidden="true" />
                   <input
                     type="text"
@@ -735,22 +750,27 @@ export function RoadmapView({
             timeScale={timeScale}
             highlightCriticalPath={highlightCriticalPath}
             showBaseline={showBaseline}
+            canEdit={canEdit}
             searchQuery={searchQuery}
             filterStatus={filterStatus}
             collapseSignal={collapseSignal}
             fitAllSeq={fitAllSeq}
             initialSelectedMilestoneId={initialSelectedMilestoneId}
             onRefreshData={handleRefresh}
-            onAddMilestoneClick={(goalId) => {
-              setSelectedGoalForMilestone(goalId);
-              setIsNewMilestoneOpen(true);
-            }}
+            onAddMilestoneClick={
+              canEdit
+                ? (goalId) => {
+                    setSelectedGoalForMilestone(goalId);
+                    setIsNewMilestoneOpen(true);
+                  }
+                : undefined
+            }
           />
         </>
       )}
 
       {/* ── 6. Modals ───────────────────────────────────────────────────────── */}
-      {isNewMilestoneOpen && (
+      {canEdit && isNewMilestoneOpen && (
         <NewMilestoneModal
           isOpen={isNewMilestoneOpen}
           workspaceId={workspaceId}
@@ -771,7 +791,7 @@ export function RoadmapView({
         />
       )}
 
-      {isNewGoalOpen && (
+      {canEdit && isNewGoalOpen && (
         <NewGoalModal
           workspaceId={workspaceId}
           onClose={() => setIsNewGoalOpen(false)}

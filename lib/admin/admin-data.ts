@@ -39,6 +39,18 @@ export interface AdminOverviewData {
   }>;
 }
 
+const ADMIN_CACHE_TTL_MS = 30 * 1000;
+
+type AdminCacheEntry<T> = { value: T; ts: number };
+
+const globalForAdminCache = globalThis as unknown as {
+  adminOverviewCache?: AdminCacheEntry<AdminOverviewData>;
+  adminAiMetricsCache?: Map<number, AdminCacheEntry<AiMetricsData>>;
+};
+
+const aiMetricsCache: Map<number, AdminCacheEntry<AiMetricsData>> =
+  (globalForAdminCache.adminAiMetricsCache ??= new Map());
+
 function isDbUnavailable(err: unknown): boolean {
   const msg =
     (err as { name?: string; message?: string })?.name +
@@ -50,6 +62,11 @@ function isDbUnavailable(err: unknown): boolean {
 }
 
 export async function getAdminOverview(): Promise<AdminOverviewData | null> {
+  const cached = globalForAdminCache.adminOverviewCache;
+  if (cached && Date.now() - cached.ts < ADMIN_CACHE_TTL_MS) {
+    return cached.value;
+  }
+
   try {
     const now = new Date();
     const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
@@ -81,6 +98,7 @@ export async function getAdminOverview(): Promise<AdminOverviewData | null> {
         _count: { plan: true },
       }),
       prisma.activityLog.findMany({
+        relationLoadStrategy: "join",
         where: { createdAt: { gte: yesterday } },
         orderBy: { createdAt: "desc" },
         take: 50,
@@ -102,7 +120,7 @@ export async function getAdminOverview(): Promise<AdminOverviewData | null> {
       planMap[p.plan] = p._count.plan;
     }
 
-    return {
+    const result: AdminOverviewData = {
       kpis: {
         totalUsers,
         newUsersLast30d,
@@ -125,6 +143,8 @@ export async function getAdminOverview(): Promise<AdminOverviewData | null> {
         workspace: log.workspace,
       })),
     };
+    globalForAdminCache.adminOverviewCache = { value: result, ts: Date.now() };
+    return result;
   } catch (err) {
     if (isDbUnavailable(err)) {
       console.warn(
@@ -153,8 +173,13 @@ export interface AiMetricsData {
 }
 
 export async function getAiMetrics(days = 30): Promise<AiMetricsData | null> {
+  const safeDays = Math.min(90, Math.max(1, days));
+  const cached = aiMetricsCache.get(safeDays);
+  if (cached && Date.now() - cached.ts < ADMIN_CACHE_TTL_MS) {
+    return cached.value;
+  }
+
   try {
-    const safeDays = Math.min(90, Math.max(1, days));
     const since = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000);
 
     const [byFeature, acceptanceStats, totalTokensAgg, totalCalls, dailyUsage] =
@@ -197,7 +222,7 @@ export async function getAiMetrics(days = 30): Promise<AiMetricsData | null> {
     const acceptanceRate =
       totalAccepted > 0 ? Math.round((accepted / totalAccepted) * 100) : null;
 
-    return {
+    const result: AiMetricsData = {
       period: { days: safeDays, since: since.toISOString() },
       summary: {
         totalCalls,
@@ -217,6 +242,8 @@ export async function getAiMetrics(days = 30): Promise<AiMetricsData | null> {
         tokens: Number(d.tokens),
       })),
     };
+    aiMetricsCache.set(safeDays, { value: result, ts: Date.now() });
+    return result;
   } catch (err) {
     if (isDbUnavailable(err)) {
       console.warn(

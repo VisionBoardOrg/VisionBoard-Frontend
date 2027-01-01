@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import {
   Target,
@@ -69,6 +69,60 @@ const ICON_MAP: Record<string, LucideIcon> = {
 };
 
 const STORAGE_KEY = "vb_custom_templates_v1";
+const STORAGE_SYNC_EVENT = "vb:custom-templates-updated";
+const EMPTY_CUSTOM_TEMPLATES: TemplateCardItem[] = [];
+
+let cachedTemplatesRaw: string | null = null;
+let cachedTemplatesSnapshot: TemplateCardItem[] = EMPTY_CUSTOM_TEMPLATES;
+
+function subscribeToCustomTemplates(onStoreChange: () => void) {
+  window.addEventListener("storage", onStoreChange);
+  window.addEventListener(STORAGE_SYNC_EVENT, onStoreChange);
+  return () => {
+    window.removeEventListener("storage", onStoreChange);
+    window.removeEventListener(STORAGE_SYNC_EVENT, onStoreChange);
+  };
+}
+
+function getCustomTemplatesSnapshot(): TemplateCardItem[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw === cachedTemplatesRaw) return cachedTemplatesSnapshot;
+    cachedTemplatesRaw = raw;
+    if (!raw) {
+      cachedTemplatesSnapshot = EMPTY_CUSTOM_TEMPLATES;
+      return cachedTemplatesSnapshot;
+    }
+    const parsed = JSON.parse(raw) as TemplateCardItem[];
+    cachedTemplatesSnapshot = Array.isArray(parsed) ? parsed : EMPTY_CUSTOM_TEMPLATES;
+    return cachedTemplatesSnapshot;
+  } catch {
+    return EMPTY_CUSTOM_TEMPLATES;
+  }
+}
+
+function getCustomTemplatesServerSnapshot(): TemplateCardItem[] {
+  return EMPTY_CUSTOM_TEMPLATES;
+}
+
+function persistCustomTemplates(next: TemplateCardItem[]) {
+  try {
+    const serialized = JSON.stringify(next);
+    window.localStorage.setItem(STORAGE_KEY, serialized);
+    cachedTemplatesRaw = serialized;
+    cachedTemplatesSnapshot = next;
+  } catch {
+    cachedTemplatesSnapshot = next;
+  }
+  window.dispatchEvent(new Event(STORAGE_SYNC_EVENT));
+}
+
+function createCustomTemplateId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `custom_${crypto.randomUUID()}`;
+  }
+  return `custom_${Date.now()}`;
+}
 
 export function TemplatesGridClient({
   workspaceId,
@@ -81,7 +135,11 @@ export function TemplatesGridClient({
   const { confirm: confirmDialog } = useConfirm();
   const { toast } = useToast();
 
-  const [customTemplates, setCustomTemplates] = useState<TemplateCardItem[]>([]);
+  const customTemplates = useSyncExternalStore(
+    subscribeToCustomTemplates,
+    getCustomTemplatesSnapshot,
+    getCustomTemplatesServerSnapshot
+  );
   const [previewTemplate, setPreviewTemplate] = useState<TemplateCardItem | null>(null);
   const [applyingCustomId, setApplyingCustomId] = useState<string | null>(null);
 
@@ -99,27 +157,6 @@ export function TemplatesGridClient({
     initialFocusRef: saveNameInputRef,
   });
 
-  useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as TemplateCardItem[];
-        if (Array.isArray(parsed)) setCustomTemplates(parsed);
-      }
-    } catch {
-      // Ignore invalid localStorage
-    }
-  }, []);
-
-  function persistCustomTemplates(next: TemplateCardItem[]) {
-    setCustomTemplates(next);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage quota
-    }
-  }
-
   function handleSaveCurrentAsTemplate(e: React.FormEvent) {
     e.preventDefault();
     if (!customName.trim()) return;
@@ -133,12 +170,11 @@ export function TemplatesGridClient({
     }
 
     const newTmpl: TemplateCardItem = {
-      id: `custom_${Date.now()}`,
+      id: createCustomTemplateId(),
       name: customName.trim(),
       description:
         customDesc.trim() ||
-        `Saved framework from ${workspaceName} (${currentWorkspaceGoals.length} goal${
-          currentWorkspaceGoals.length !== 1 ? "s" : ""
+        `Saved framework from ${workspaceName} (${currentWorkspaceGoals.length} goal${currentWorkspaceGoals.length !== 1 ? "s" : ""
         }).`,
       icon: "Zap",
       isCustom: true,
@@ -345,7 +381,7 @@ export function TemplatesGridClient({
           ref={previewDialogRef}
           closedby="any"
           aria-labelledby="template-preview-title"
-          className="m-auto bg-white rounded-2xl border border-border shadow-2xl w-[calc(100%-2rem)] max-w-2xl p-0 overflow-hidden backdrop:bg-black/40 backdrop:backdrop-blur-sm"
+          className="genie-dialog m-auto bg-white rounded-2xl border border-border shadow-2xl w-[calc(100%-2rem)] max-w-2xl p-0 overflow-hidden backdrop:bg-black/40 backdrop:backdrop-blur-sm"
         >
           <div className="flex items-center justify-between px-6 py-4 border-b border-border bg-offwhite/60">
             <div>

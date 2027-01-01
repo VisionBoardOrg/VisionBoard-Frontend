@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
 import {
   Sparkles,
   X,
@@ -34,6 +34,8 @@ import type { TaskAssigneeSimple } from "@/types/board";
 import { useBoardStore } from "@/store/board-store";
 import { useModalA11y } from "@/hooks/useModalA11y";
 import { useClipboard } from "@/hooks/useClipboard";
+import { AnimatePresence, motion } from "motion/react";
+import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING } from "@/lib/motion";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
@@ -201,13 +203,12 @@ function ProgressiveStepIndicator({
           {steps.map((_, i) => (
             <div
               key={i}
-              className={`h-1 rounded-full transition-all duration-500 ${
-                i === currentStep
-                  ? "w-6 bg-blue"
-                  : i < currentStep
+              className={`h-1 rounded-full transition-all duration-500 ${i === currentStep
+                ? "w-6 bg-blue"
+                : i < currentStep
                   ? "w-2 bg-blue/50"
                   : "w-2 bg-slate-200"
-              }`}
+                }`}
             />
           ))}
         </div>
@@ -288,9 +289,17 @@ function applyBoardActionsToStore(actions: ExecutedBoardAction[]) {
   }
 }
 
+const COPILOT_TABS: CopilotTab[] = ["chat", "executive", "standup", "knowledge", "roadmap"];
+
+const emptySubscribe = () => () => {};
+const getIsMacSnapshot = () => {
+  const platform = navigator.platform || navigator.userAgent || "";
+  return /mac|iphone|ipad|ipod/i.test(platform);
+};
+const getIsMacServerSnapshot = () => false;
+
 export function AICopilotDrawer({
   workspaceId,
-  plan = "free",
   aiCreditsUsed = 0,
   aiCreditsMax = 10,
   isOpen: externalIsOpen,
@@ -299,14 +308,7 @@ export function AICopilotDrawer({
   onOpen: externalOnOpen,
 }: AICopilotDrawerProps) {
   const router = useRouter();
-  const [isMac, setIsMac] = useState(false);
-
-  useEffect(() => {
-    if (typeof navigator !== "undefined") {
-      const platform = navigator.platform || navigator.userAgent || "";
-      setIsMac(/mac|iphone|ipad|ipod/i.test(platform));
-    }
-  }, []);
+  const isMac = useSyncExternalStore(emptySubscribe, getIsMacSnapshot, getIsMacServerSnapshot);
   const [internalOpen, setInternalOpen] = useState(false);
   const isControlled = externalIsOpen !== undefined;
   const isOpen = isControlled ? externalIsOpen : internalOpen;
@@ -406,8 +408,12 @@ export function AICopilotDrawer({
   const [goalsLoading, setGoalsLoading] = useState(false);
 
   // Credits (synced with server prop updates)
+  // `creditsUsed` is an optimistic client counter that also adopts the authoritative
+  // server value whenever the `aiCreditsUsed` prop changes (after router.refresh()).
   const [creditsUsed, setCreditsUsed] = useState(aiCreditsUsed);
+
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- mirror the server prop into local optimistic state
     setCreditsUsed(aiCreditsUsed);
   }, [aiCreditsUsed]);
 
@@ -422,6 +428,7 @@ export function AICopilotDrawer({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const shouldAutoScrollRef = useRef(true);
   const appliedActionIdsRef = useRef<Set<string>>(new Set());
+  const msgSeqRef = useRef(0);
 
   const chatAbortRef = useRef<AbortController | null>(null);
   const execAbortRef = useRef<AbortController | null>(null);
@@ -484,6 +491,24 @@ export function AICopilotDrawer({
     inputRef.current?.focus();
   };
 
+  // Persist thumbs-up / thumbs-down feedback on assistant responses
+  const handleFeedback = async (msgId: string, rating: "up" | "down") => {
+    setFeedbackByMsg((prev) => ({ ...prev, [msgId]: rating }));
+    try {
+      await fetch("/api/ai/copilot/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspaceId,
+          messageId: msgId.startsWith("asst-") ? undefined : msgId,
+          accepted: rating === "up",
+        }),
+      });
+    } catch {
+      // Keep optimistic state on transient network failure
+    }
+  };
+
   // Fetch index stats when drawer opens or knowledge tab is clicked
   const fetchIndexStats = useCallback(async () => {
     setIndexLoading(true);
@@ -507,10 +532,32 @@ export function AICopilotDrawer({
   }, [workspaceId]);
 
   useEffect(() => {
-    if (isOpen) {
-      fetchIndexStats();
-    }
-  }, [isOpen, fetchIndexStats]);
+    if (!isOpen) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`/api/ai/copilot/index?workspaceId=${workspaceId}`);
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        if (res.ok) {
+          setIndexStats(data.stats);
+          setIndexError(null);
+        } else {
+          setIndexError({
+            message: data.error || "Failed to load knowledge index statistics.",
+            isUpgrade: res.status === 403,
+          });
+        }
+      } catch {
+        if (!cancelled) {
+          setIndexError({ message: "Network error while loading knowledge index statistics." });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, workspaceId]);
 
   // Re-index Workspace Knowledge
   const handleSyncKnowledge = async () => {
@@ -577,8 +624,10 @@ export function AICopilotDrawer({
     setInputValue("");
     setChatError(null);
     shouldAutoScrollRef.current = true;
-    const userMsgId = `user-${Date.now()}`;
-    const assistantMsgId = `asst-${Date.now()}`;
+    msgSeqRef.current += 1;
+    const seq = msgSeqRef.current;
+    const userMsgId = `user-${seq}`;
+    const assistantMsgId = `asst-${seq}`;
 
     setMessages((prev) => [
       ...prev,
@@ -644,54 +693,74 @@ export function AICopilotDrawer({
               if (data.type === "start") {
                 if (data.conversationId) setConversationId(data.conversationId);
                 if (data.citations) {
-                  activeCitations = data.citations;
+                  const nextCitations = data.citations;
+                  activeCitations = nextCitations;
                   setMessages((prev) =>
-                    prev.map((m) => (m.id === assistantMsgId ? { ...m, citations: activeCitations } : m))
+                    prev.map((m) => (m.id === assistantMsgId ? { ...m, citations: nextCitations } : m))
                   );
                 }
               } else if (data.type === "chunk") {
-                accumulatedText += data.text;
+                const nextText = accumulatedText + data.text;
+                accumulatedText = nextText;
+                const citationsSnapshot = activeCitations;
                 setMessages((prev) =>
                   prev.map((m) =>
                     m.id === assistantMsgId
-                      ? { ...m, content: accumulatedText, citations: activeCitations }
+                      ? { ...m, content: nextText, citations: citationsSnapshot }
                       : m
                   )
                 );
               } else if (data.type === "board_actions") {
-                activeBoardActions = data.actions || [];
+                const nextBoardActions: ExecutedBoardAction[] = data.actions || [];
+                activeBoardActions = nextBoardActions;
                 setMessages((prev) =>
                   prev.map((m) =>
                     m.id === assistantMsgId
-                      ? { ...m, boardActions: activeBoardActions }
+                      ? { ...m, boardActions: nextBoardActions }
                       : m
                   )
                 );
-                applyBoardActionsDeduped(activeBoardActions);
+                applyBoardActionsDeduped(nextBoardActions);
               } else if (data.type === "done") {
                 if (data.conversationId) setConversationId(data.conversationId);
-                if (data.boardActions && data.boardActions.length > 0) {
-                  activeBoardActions = data.boardActions;
+                const serverMsgId =
+                  typeof data.messageId === "string" && data.messageId ? data.messageId : null;
+                const hasBoardActions =
+                  Array.isArray(data.boardActions) && data.boardActions.length > 0;
+                const doneBoardActions: ExecutedBoardAction[] = hasBoardActions
+                  ? data.boardActions
+                  : activeBoardActions;
+                if (hasBoardActions) {
+                  activeBoardActions = doneBoardActions;
+                }
+                if (serverMsgId || hasBoardActions) {
                   setMessages((prev) =>
                     prev.map((m) =>
                       m.id === assistantMsgId
-                        ? { ...m, boardActions: activeBoardActions }
+                        ? {
+                            ...m,
+                            ...(serverMsgId ? { id: serverMsgId } : {}),
+                            ...(hasBoardActions ? { boardActions: doneBoardActions } : {}),
+                          }
                         : m
                     )
                   );
-                  applyBoardActionsDeduped(activeBoardActions);
+                }
+                if (hasBoardActions) {
+                  applyBoardActionsDeduped(doneBoardActions);
                 }
               } else if (data.type === "error") {
-                accumulatedText += `\n\n⚠️ ${data.error}`;
+                const nextText = `${accumulatedText}\n\n⚠️ ${data.error}`;
+                accumulatedText = nextText;
                 setMessages((prev) =>
                   prev.map((m) =>
                     m.id === assistantMsgId
-                      ? { ...m, content: accumulatedText }
+                      ? { ...m, content: nextText }
                       : m
                   )
                 );
               }
-            } catch {}
+            } catch { }
           }
         }
       }
@@ -827,8 +896,6 @@ export function AICopilotDrawer({
     }
   };
 
-  const COPILOT_TABS: CopilotTab[] = ["chat", "executive", "standup", "knowledge", "roadmap"];
-
   const selectCopilotTab = useCallback((tab: CopilotTab, idx?: number, focus = false) => {
     setActiveTab(tab);
     const targetIdx = idx ?? COPILOT_TABS.indexOf(tab);
@@ -873,30 +940,35 @@ export function AICopilotDrawer({
 
   // ── Roadmap Generator Handlers ──
 
-  const fetchWorkspaceGoals = useCallback(async () => {
-    setGoalsLoading(true);
-    try {
-      const res = await fetch(`/api/goals?workspaceId=${workspaceId}`);
-      if (res.ok) {
-        const data = await res.json();
-        const list = Array.isArray(data) ? data : data.goals ?? [];
-        setWorkspaceGoals(
-          list
-            .filter((g: { id?: string; title?: string }) => g.id && g.title)
-            .map((g: { id: string; title: string }) => ({ id: g.id, title: g.title }))
-        );
-      }
-    } catch {
-    } finally {
-      setGoalsLoading(false);
-    }
-  }, [workspaceId]);
-
   useEffect(() => {
-    if (isOpen && activeTab === "roadmap") {
-      fetchWorkspaceGoals();
-    }
-  }, [isOpen, activeTab, fetchWorkspaceGoals]);
+    if (!isOpen || activeTab !== "roadmap") return;
+    let cancelled = false;
+    void (async () => {
+      await Promise.resolve();
+      if (cancelled) return;
+      setGoalsLoading(true);
+      try {
+        const res = await fetch(`/api/goals?workspaceId=${workspaceId}`);
+        if (res.ok && !cancelled) {
+          const data = await res.json();
+          const list = Array.isArray(data) ? data : data.goals ?? [];
+          if (!cancelled) {
+            setWorkspaceGoals(
+              list
+                .filter((g: { id?: string; title?: string }) => g.id && g.title)
+                .map((g: { id: string; title: string }) => ({ id: g.id, title: g.title }))
+            );
+          }
+        }
+      } catch {
+      } finally {
+        if (!cancelled) setGoalsLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeTab, workspaceId]);
 
   const handleGenerateRoadmap = async () => {
     const description = roadmapInput.trim();
@@ -973,7 +1045,7 @@ export function AICopilotDrawer({
         if (res.status === 409 && data.resumable && !resume) {
           setRoadmapError(
             data.error +
-              ` (${data.appliedCount ?? 0}/${data.totalMilestones} milestones applied). You can resume to add the remaining ones.`
+            ` (${data.appliedCount ?? 0}/${data.totalMilestones} milestones applied). You can resume to add the remaining ones.`
           );
           if (data.existingGoalId) setRoadmapCommitGoalId(data.existingGoalId);
         } else if (res.status === 409 && data.skippedAll) {
@@ -1012,41 +1084,54 @@ export function AICopilotDrawer({
   return (
     <>
       {/* ── Floating Launcher Button (only rendered when parent doesn't host a header button) ── */}
-      {showFloatingTrigger && !isOpen && (
-        <button
-          onClick={handleOpen}
-          className="fixed bottom-6 right-6 z-40 flex items-center gap-2.5 px-4 py-3 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-full shadow-lg hover:shadow-xl hover:scale-105 active:scale-95 transition-all duration-200 cursor-pointer group"
-          title={`Open AI Copilot (${isMac ? "⌘J" : "Ctrl+J"})`}
-        >
-          <div className="relative">
-            <Sparkles size={18} className="animate-pulse" aria-hidden="true" />
-            <span className="absolute -top-1 -right-1 w-2 h-2 bg-emerald-400 rounded-full ring-2 ring-blue-600" />
-          </div>
-          <span className="text-xs font-semibold tracking-wide">AI Copilot</span>
-          <span className="text-[10px] bg-white/20 px-1.5 py-0.5 rounded font-mono hidden sm:inline">
-            {isMac ? "⌘J" : "Ctrl+J"}
-          </span>
-        </button>
-      )}
+      <AnimatePresence>
+        {showFloatingTrigger && !isOpen && (
+          <motion.button
+            initial={{ opacity: 0, scale: 0.9, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.9, y: 8 }}
+            whileHover={{ scale: 1.04 }}
+            whileTap={{ scale: 0.96 }}
+            transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
+            onClick={handleOpen}
+            className="fixed bottom-6 right-6 z-40 flex items-center gap-2.5 px-4 py-3 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-full shadow-lg hover:shadow-xl cursor-pointer group"
+            title={`Open AI Copilot (${isMac ? "⌘J" : "Ctrl+J"})`}
+          >
+            <div className="relative">
+              <Sparkles size={18} className="animate-pulse" aria-hidden="true" />
+              <span className="absolute -top-1 -right-1 w-2 h-2 bg-emerald-400 rounded-full ring-2 ring-blue-600" />
+            </div>
+            <span className="text-xs font-semibold tracking-wide">AI Copilot</span>
+            <span className="text-[10px] bg-white/20 px-1.5 py-0.5 rounded font-mono hidden sm:inline">
+              {isMac ? "⌘J" : "Ctrl+J"}
+            </span>
+          </motion.button>
+        )}
+      </AnimatePresence>
 
       {/* ── Backdrop for mobile ── */}
-      {isOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/30 backdrop-blur-xs md:hidden"
-          onClick={handleClose}
-        />
-      )}
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
+            className="fixed inset-0 z-40 bg-black/30 backdrop-blur-xs md:hidden"
+            onClick={handleClose}
+          />
+        )}
+      </AnimatePresence>
 
-      {/* ── Slide-Over Drawer (non-modal on desktop per dialog Rule 2) ── */}
+      {/* ── Slide-Over Drawer with Genie morph (non-modal on desktop per dialog Rule 2) ── */}
       <div
         ref={drawerRef}
         role="dialog"
         aria-label="AI Copilot"
         aria-hidden={!isOpen}
         inert={!isOpen}
-        className={`fixed top-0 right-0 bottom-0 z-50 w-full sm:w-[460px] md:w-[500px] bg-white border-l border-border shadow-2xl flex flex-col transform transition-transform duration-300 ease-in-out ${
-          isOpen ? "translate-x-0" : "translate-x-full"
-        }`}
+        data-open={isOpen}
+        className="genie-drawer fixed top-0 right-0 bottom-0 z-50 w-full sm:w-[460px] md:w-[500px] bg-white border-l border-border shadow-2xl flex flex-col"
       >
         {/* ── Header ── */}
         <div className="p-4 border-b border-border bg-gradient-to-r from-blue-50/70 via-indigo-50/40 to-white flex items-center justify-between shrink-0">
@@ -1061,13 +1146,12 @@ export function AICopilotDrawer({
                   RAG Active
                 </span>
                 <span
-                  className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                    isCreditsExhausted
-                      ? "bg-red-50 text-danger border-red-200"
-                      : isCreditsLow
+                  className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${isCreditsExhausted
+                    ? "bg-red-50 text-danger border-red-200"
+                    : isCreditsLow
                       ? "bg-amber-50 text-amber-700 border-amber-200"
                       : "bg-offwhite text-slate-600 border-border"
-                  }`}
+                    }`}
                 >
                   <Zap size={10} className="text-amber-500" aria-hidden="true" />
                   {isUnlimitedCredits ? "Unlimited credits" : `${creditsUsed}/${aiCreditsMax}`}
@@ -1110,91 +1194,44 @@ export function AICopilotDrawer({
             aria-label="Copilot tools"
             className="grid grid-cols-5 gap-1"
           >
-            <button
-              ref={(el) => { copilotTabRefs.current[0] = el; }}
-              id="copilot-tab-chat"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "chat"}
-              tabIndex={activeTab === "chat" ? 0 : -1}
-              onClick={() => selectCopilotTab("chat", 0)}
-              onKeyDown={(e) => handleCopilotTabKeyDown(e, 0)}
-              className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
-                activeTab === "chat"
-                  ? "bg-blue text-white shadow-xs"
-                  : "text-slate hover:text-ink hover:bg-slate-200/60"
-              }`}
-            >
-              <Bot size={12} aria-hidden="true" /> Chat
-            </button>
-            <button
-              ref={(el) => { copilotTabRefs.current[1] = el; }}
-              id="copilot-tab-executive"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "executive"}
-              tabIndex={activeTab === "executive" ? 0 : -1}
-              onClick={() => selectCopilotTab("executive", 1)}
-              onKeyDown={(e) => handleCopilotTabKeyDown(e, 1)}
-              className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
-                activeTab === "executive"
-                  ? "bg-blue text-white shadow-xs"
-                  : "text-slate hover:text-ink hover:bg-slate-200/60"
-              }`}
-            >
-              <TrendingUp size={12} aria-hidden="true" /> Brief
-            </button>
-            <button
-              ref={(el) => { copilotTabRefs.current[2] = el; }}
-              id="copilot-tab-standup"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "standup"}
-              tabIndex={activeTab === "standup" ? 0 : -1}
-              onClick={() => selectCopilotTab("standup", 2)}
-              onKeyDown={(e) => handleCopilotTabKeyDown(e, 2)}
-              className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
-                activeTab === "standup"
-                  ? "bg-blue text-white shadow-xs"
-                  : "text-slate hover:text-ink hover:bg-slate-200/60"
-              }`}
-            >
-              <ListTodo size={12} aria-hidden="true" /> Standup
-            </button>
-            <button
-              ref={(el) => { copilotTabRefs.current[3] = el; }}
-              id="copilot-tab-knowledge"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "knowledge"}
-              tabIndex={activeTab === "knowledge" ? 0 : -1}
-              onClick={() => selectCopilotTab("knowledge", 3)}
-              onKeyDown={(e) => handleCopilotTabKeyDown(e, 3)}
-              className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
-                activeTab === "knowledge"
-                  ? "bg-blue text-white shadow-xs"
-                  : "text-slate hover:text-ink hover:bg-slate-200/60"
-              }`}
-            >
-              <Database size={12} aria-hidden="true" /> Sync
-            </button>
-            <button
-              ref={(el) => { copilotTabRefs.current[4] = el; }}
-              id="copilot-tab-roadmap"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "roadmap"}
-              tabIndex={activeTab === "roadmap" ? 0 : -1}
-              onClick={() => selectCopilotTab("roadmap", 4)}
-              onKeyDown={(e) => handleCopilotTabKeyDown(e, 4)}
-              className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
-                activeTab === "roadmap"
-                  ? "bg-blue text-white shadow-xs"
-                  : "text-slate hover:text-ink hover:bg-slate-200/60"
-              }`}
-            >
-              <Rocket size={12} aria-hidden="true" /> Roadmap
-            </button>
+            {([
+              { id: "chat" as const, label: "Chat", Icon: Bot },
+              { id: "executive" as const, label: "Brief", Icon: TrendingUp },
+              { id: "standup" as const, label: "Standup", Icon: ListTodo },
+              { id: "knowledge" as const, label: "Sync", Icon: Database },
+              { id: "roadmap" as const, label: "Roadmap", Icon: Rocket },
+            ]).map(({ id, label, Icon }, idx) => {
+              const isActive = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  ref={(el) => { copilotTabRefs.current[idx] = el; }}
+                  id={`copilot-tab-${id}`}
+                  type="button"
+                  role="tab"
+                  data-pill-tab=""
+                  aria-selected={isActive}
+                  tabIndex={isActive ? 0 : -1}
+                  onClick={() => selectCopilotTab(id, idx)}
+                  onKeyDown={(e) => handleCopilotTabKeyDown(e, idx)}
+                  className={`relative px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${isActive
+                    ? "text-white"
+                    : "text-slate hover:text-ink hover:bg-slate-200/60"
+                    }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="copilot-tab-active-pill"
+                      transition={MOTION_SPRING.snappy}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-lg bg-blue shadow-xs"
+                    />
+                  )}
+                  <Icon size={12} className="relative z-10" aria-hidden="true" />
+                  <span className="relative z-10">{label}</span>
+                </button>
+              );
+            })}
           </div>
           {(isCreditsLow || isCreditsExhausted) && (
             <div className="mt-1.5 text-right text-[11px]">
@@ -1263,9 +1300,8 @@ export function AICopilotDrawer({
               {messages.map((msg) => (
                 <div
                   key={msg.id}
-                  className={`flex gap-3 text-xs leading-relaxed ${
-                    msg.role === "user" ? "justify-end" : "justify-start"
-                  }`}
+                  className={`flex gap-3 text-xs leading-relaxed ${msg.role === "user" ? "justify-end" : "justify-start"
+                    }`}
                 >
                   {msg.role === "assistant" && (
                     <div className="w-7 h-7 rounded-xl bg-blue-50 border border-blue-200 text-blue flex items-center justify-center shrink-0 mt-0.5">
@@ -1274,11 +1310,10 @@ export function AICopilotDrawer({
                   )}
 
                   <div
-                    className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 ${
-                      msg.role === "user"
-                        ? "bg-blue text-white rounded-br-xs"
-                        : "bg-offwhite border border-border/80 text-ink rounded-bl-xs"
-                    }`}
+                    className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 ${msg.role === "user"
+                      ? "bg-blue text-white rounded-br-xs"
+                      : "bg-offwhite border border-border/80 text-ink rounded-bl-xs"
+                      }`}
                   >
                     {/* Assistant message content with citation badges */}
                     {msg.role === "assistant" ? (
@@ -1370,9 +1405,7 @@ export function AICopilotDrawer({
                                     type="button"
                                     title="Helpful"
                                     aria-label="Mark response as helpful"
-                                    onClick={() =>
-                                      setFeedbackByMsg((prev) => ({ ...prev, [msg.id]: "up" }))
-                                    }
+                                    onClick={() => void handleFeedback(msg.id, "up")}
                                     className="p-1 hover:text-blue hover:bg-blue-50 rounded transition-colors cursor-pointer"
                                   >
                                     <ThumbsUp size={11} aria-hidden="true" />
@@ -1381,9 +1414,7 @@ export function AICopilotDrawer({
                                     type="button"
                                     title="Not helpful"
                                     aria-label="Mark response as not helpful"
-                                    onClick={() =>
-                                      setFeedbackByMsg((prev) => ({ ...prev, [msg.id]: "down" }))
-                                    }
+                                    onClick={() => void handleFeedback(msg.id, "down")}
                                     className="p-1 hover:text-red-500 hover:bg-red-50 rounded transition-colors cursor-pointer"
                                   >
                                     <ThumbsDown size={11} aria-hidden="true" />

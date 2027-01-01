@@ -60,12 +60,17 @@ export function WorkspaceGovernanceSection({
   const [transferring, setTransferring] = useState(false);
   const [error, setError] = useState("");
 
+  const hasExcessGoals = workspaceGoalsForDuplicate.length > 20;
+
   async function handleDuplicateWorkspace() {
     if (duplicating) return;
     const copyName = `${workspaceName} (Copy)`.slice(0, 80);
+    const excessNote = hasExcessGoals
+      ? ` Note: This workspace has ${workspaceGoalsForDuplicate.length} goals; only the first 20 goals can be copied.`
+      : "";
     const ok = await confirmDialog({
       title: `Duplicate "${workspaceName}"?`,
-      description: `Creates a new workspace "${copyName}" seeded with this workspace's goals, milestones, and tasks structure.`,
+      description: `Creates a new workspace "${copyName}" seeded with this workspace's goals, milestones, and tasks structure.${excessNote}`,
       confirmLabel: "Duplicate workspace",
     });
     if (!ok) return;
@@ -86,20 +91,40 @@ export function WorkspaceGovernanceSection({
 
       const newWsId = createData.workspace.id as string;
       if (workspaceGoalsForDuplicate.length > 0) {
-        await fetch(`/api/workspaces/${newWsId}/templates`, {
+        const goalsToSeed = workspaceGoalsForDuplicate.slice(0, 20);
+        const seedRes = await fetch(`/api/workspaces/${newWsId}/templates`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             template: "custom",
             customData: {
               name: copyName,
-              goals: workspaceGoalsForDuplicate,
+              goals: goalsToSeed,
             },
           }),
         });
+        if (!seedRes.ok) {
+          const seedData = await seedRes.json().catch(() => ({}));
+          const msg =
+            seedData.error ??
+            `Created "${copyName}", but seeding its goals and milestones failed. Please open the new workspace or try again.`;
+          setError(msg);
+          toast({
+            title: "Workspace seeding failed",
+            description: msg,
+            type: "error",
+          });
+          return;
+        }
       }
 
-      toast({ title: `Created "${copyName}"`, type: "success" });
+      toast({
+        title: `Created "${copyName}"`,
+        description: hasExcessGoals
+          ? `Copied the first 20 of ${workspaceGoalsForDuplicate.length} goals.`
+          : undefined,
+        type: "success",
+      });
       router.push(`/workspace/${newWsId}/workspace`);
       router.refresh();
     } catch {
@@ -173,6 +198,11 @@ export function WorkspaceGovernanceSection({
                 <p className="text-sm font-semibold text-ink">Duplicate workspace structure</p>
                 <p className="text-xs text-muted mt-0.5">
                   Clone {workspaceName}&apos;s goals, milestones, and tasks into a fresh workspace.
+                  {hasExcessGoals && (
+                    <span className="block text-amber-700 mt-1">
+                      This workspace has {workspaceGoalsForDuplicate.length} goals — duplication copies up to 20 goals.
+                    </span>
+                  )}
                 </p>
               </div>
               <button

@@ -69,19 +69,6 @@ function BoardCardInner({
     setIsPressing(false);
   }, []);
 
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.target !== e.currentTarget) return;
-      if (!isDragging && (e.key === "Enter" || e.key === " ")) {
-        e.preventDefault();
-        onSelect(item.id);
-        return;
-      }
-      listeners?.onKeyDown?.(e as never);
-    },
-    [isDragging, item.id, listeners, onSelect]
-  );
-
   const primaryViewer = remoteViewers[0];
   const activeMove = isDragging;
   const safeZoom = zoom || 1;
@@ -144,15 +131,12 @@ function BoardCardInner({
       ref={setNodeRef}
       style={style}
       data-board-card
-      {...attributes}
-      {...listeners}
-      tabIndex={0}
-      aria-label={`${item.entityType}: ${title}. Press Enter to inspect details.`}
+      role="group"
+      aria-label={`${item.entityType}: ${title}`}
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUpOrCancel}
       onPointerCancel={handlePointerUpOrCancel}
-      onKeyDown={handleKeyDown}
-      className={`bg-white rounded-xl border-2 shadow-sm select-none group relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue ${colors.border} ${
+      className={`bg-white rounded-xl border-2 shadow-sm select-none group relative focus-within:ring-2 focus-within:ring-blue/40 ${colors.border} ${
         activeMove
           ? "ring-4 ring-blue-500 shadow-2xl scale-[1.04] cursor-grabbing z-50 bg-blue-50/20"
           : isPressing
@@ -211,7 +195,10 @@ function BoardCardInner({
       >
         <button
           type="button"
+          {...attributes}
           {...listeners}
+          role={undefined}
+          aria-pressed={undefined}
           onClick={(e) => e.stopPropagation()}
           aria-label={`Drag ${title} with keyboard arrows`}
           title="Drag to move"
@@ -279,8 +266,21 @@ function BoardCardInner({
           </div>
         </div>
 
-        {/* Title */}
-        <h3 className="text-sm font-semibold text-ink leading-tight mb-1">{title}</h3>
+        {/* Title — keyboard-accessible inspect trigger (sibling to action buttons, never nested in role="button") */}
+        <h3 className="text-sm font-semibold text-ink leading-tight mb-1">
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect(item.id);
+            }}
+            aria-label={`Inspect ${item.entityType}: ${title}`}
+            className="text-left hover:text-blue transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue rounded"
+          >
+            {title}
+          </button>
+        </h3>
 
         {/* Milestone task progress bar */}
         {taskProgress && taskProgress.total > 0 && (

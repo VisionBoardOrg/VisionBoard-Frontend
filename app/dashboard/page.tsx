@@ -56,6 +56,7 @@ export default async function DashboardPage() {
   const [user, userMemberships, taskStatusGroups, upcomingAssignedTasks] = await Promise.all([
     getUserPlanAndCredits(session.user.id),
     prisma.workspaceMember.findMany({
+      relationLoadStrategy: "join",
       where: { userId: session.user.id },
       include: {
         workspace: {
@@ -78,6 +79,7 @@ export default async function DashboardPage() {
       GROUP BY t."status"
     `,
     prisma.task.findMany({
+      relationLoadStrategy: "join",
       where: {
         assignees: { some: { userId: session.user.id } },
         status: { not: "done" },
@@ -114,6 +116,8 @@ export default async function DashboardPage() {
   }
 
   const primaryWorkspace = userMemberships[0].workspace;
+  const activeTasksWorkspaceId =
+    upcomingAssignedTasks[0]?.workspaceId ?? primaryWorkspace.id;
   const workspaceNameMap = new Map(
     userMemberships.map((m) => [m.workspace.id, m.workspace.name])
   );
@@ -185,7 +189,7 @@ export default async function DashboardPage() {
               ? "#assigned-tasks"
               : `/workspace/${primaryWorkspace.id}/tasks`
           }
-          completedTasksHref={`/workspace/${primaryWorkspace.id}/tasks`}
+          completedTasksHref={`/workspace/${activeTasksWorkspaceId}/tasks`}
         />
 
         {/* Workspaces Section */}
@@ -287,7 +291,7 @@ export default async function DashboardPage() {
               </p>
             </div>
             <Link
-              href={`/workspace/${primaryWorkspace.id}/tasks`}
+              href={`/workspace/${activeTasksWorkspaceId}/tasks`}
               className="text-xs font-semibold text-blue hover:underline inline-flex items-center gap-1"
             >
               Open Tasks <ArrowRight size={12} aria-hidden="true" />

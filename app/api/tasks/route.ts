@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { leanAuth } from "@/lib/auth/lean";
 import { prisma } from "@/lib/prisma";
-import { invalidateWorkspaceDataCache } from "@/lib/workspace-data";
+import {
+  getSlimWorkspaceMembership,
+  invalidateWorkspaceDataCache,
+} from "@/lib/workspace-data";
 import { z } from "zod";
 import { syncMilestoneStatus } from "@/lib/milestone-sync";
 import {
@@ -27,7 +31,7 @@ const createSchema = z.object({
 });
 
 export async function GET(request: NextRequest) {
-  const session = await auth();
+  const session = await leanAuth();
   if (!session?.user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const { searchParams } = new URL(request.url);
@@ -42,6 +46,7 @@ export async function GET(request: NextRequest) {
 
   if (milestoneId) {
     const milestone = await prisma.milestone.findUnique({
+      relationLoadStrategy: "join",
       where: { id: milestoneId },
       include: { goal: { select: { workspaceId: true } } },
     });
@@ -53,12 +58,11 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Workspace not found" }, { status: 404 });
   }
 
-  const member = await prisma.workspaceMember.findUnique({
-    where: { workspaceId_userId: { workspaceId: targetWorkspaceId, userId: session.user.id } },
-  });
+  const member = await getSlimWorkspaceMembership(targetWorkspaceId, session.user.id);
   if (!member) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   const tasks = await prisma.task.findMany({
+    relationLoadStrategy: "join",
     where: {
       ...(milestoneId ? { milestoneId } : {}),
       // Denormalized workspaceId — avoids the Task→Milestone→Goal join chain
@@ -170,6 +174,7 @@ export async function POST(request: NextRequest) {
   }).catch((err: unknown) => console.error("[tasks POST] Activity log failed:", err));
 
   const finalTask = await prisma.task.findUnique({
+    relationLoadStrategy: "join",
     where: { id: task.id },
     include: { ...assigneesInclude },
   });

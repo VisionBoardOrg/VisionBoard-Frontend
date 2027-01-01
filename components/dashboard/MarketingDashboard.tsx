@@ -50,7 +50,11 @@ export function MarketingDashboard({ workspace }: MarketingDashboardProps) {
                 const days = daysUntil(m.targetDate);
                 const isUrgent = days !== null && days <= 7;
                 return (
-                  <div key={m.id} className="flex items-center gap-4 p-4 rounded-xl bg-offwhite border border-border">
+                  <Link
+                    key={m.id}
+                    href={`/workspace/${workspace.id}/roadmap?milestoneId=${m.id}`}
+                    className="flex items-center gap-4 p-4 rounded-xl bg-offwhite border border-border hover:border-blue/40 hover:bg-white transition-all group"
+                  >
                     <div className={`w-10 h-10 rounded-lg flex flex-col items-center justify-center text-white text-xs font-bold shrink-0 ${
                       isUrgent ? "bg-danger" : "bg-blue"
                     }`}>
@@ -58,13 +62,15 @@ export function MarketingDashboard({ workspace }: MarketingDashboardProps) {
                       <span className="text-[8px] font-normal">{days === 1 ? "day" : "days"}</span>
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="font-medium text-ink text-sm truncate">{m.title}</div>
+                      <div className="font-medium text-ink group-hover:text-blue text-sm truncate transition-colors">
+                        {m.title}
+                      </div>
                       <div className="text-xs text-muted mt-0.5">
                         {m.targetDate ? `Due ${formatAppDate(m.targetDate)}` : "No date"}
                       </div>
                     </div>
                     <StatusChip status={m.status} />
-                  </div>
+                  </Link>
                 );
               })}
             </div>
@@ -82,20 +88,29 @@ export function MarketingDashboard({ workspace }: MarketingDashboardProps) {
 
       {/* Goal summary */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white rounded-2xl border border-border p-5 text-center">
+        <Link
+          href={`/workspace/${workspace.id}/goals`}
+          className="block bg-white rounded-2xl border border-border p-5 text-center hover:border-blue/40 hover:shadow-xs transition-all group"
+        >
           <div className="text-3xl font-bold text-ink">{workspace._count.goals}</div>
-          <div className="text-sm text-muted mt-1">Active goals</div>
-        </div>
-        <div className="bg-white rounded-2xl border border-border p-5 text-center">
+          <div className="text-sm text-muted group-hover:text-blue mt-1 transition-colors">Active goals</div>
+        </Link>
+        <Link
+          href={`/workspace/${workspace.id}/roadmap`}
+          className="block bg-white rounded-2xl border border-border p-5 text-center hover:border-blue/40 hover:shadow-xs transition-all group"
+        >
           <div className="text-3xl font-bold text-blue">{allUpcoming.length}</div>
-          <div className="text-sm text-muted mt-1">Upcoming launches</div>
-        </div>
-        <div className="bg-white rounded-2xl border border-border p-5 text-center">
+          <div className="text-sm text-muted group-hover:text-blue mt-1 transition-colors">Upcoming launches</div>
+        </Link>
+        <Link
+          href={`/workspace/${workspace.id}/roadmap`}
+          className="block bg-white rounded-2xl border border-border p-5 text-center hover:border-blue/40 hover:shadow-xs transition-all group"
+        >
           <div className="text-3xl font-bold text-success">
             {allMilestones.filter((m) => m.status === "completed").length}
           </div>
-          <div className="text-sm text-muted mt-1">Milestones shipped</div>
-        </div>
+          <div className="text-sm text-muted group-hover:text-blue mt-1 transition-colors">Milestones shipped</div>
+        </Link>
       </div>
     </div>
   );

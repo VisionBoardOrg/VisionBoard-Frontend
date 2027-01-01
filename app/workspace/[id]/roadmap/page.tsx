@@ -5,7 +5,6 @@ import { RoadmapView } from "@/components/roadmap/RoadmapView";
 import { checkPlanLimit } from "@/lib/plan-limits";
 import {
   getSlimWorkspaceMembership,
-  getUserPlanAndCredits,
   getWorkspaceName,
 } from "@/lib/workspace-data";
 
@@ -26,12 +25,12 @@ export default async function RoadmapPage({ params, searchParams }: RoadmapPageP
 
   const [{ id }, { milestoneId, new: openNew }] = await Promise.all([params, searchParams]);
 
-  // getSlimWorkspaceMembership and getUserPlanAndCredits are shared with
-  // WorkspaceLayout via React.cache() — zero duplicate DB round-trips.
-  const [member, currentUser, goals] = await Promise.all([
+  // getSlimWorkspaceMembership is shared with WorkspaceLayout via React.cache()
+  // — zero duplicate DB round-trips, and includes workspace.owner.plan.
+  const [member, goals] = await Promise.all([
     getSlimWorkspaceMembership(id, session.user.id),
-    getUserPlanAndCredits(session.user.id),
     prisma.goal.findMany({
+      relationLoadStrategy: "join",
       where: { workspaceId: id },
       include: {
         milestones: {
@@ -49,13 +48,14 @@ export default async function RoadmapPage({ params, searchParams }: RoadmapPageP
         },
       },
       orderBy: { createdAt: "asc" },
+      take: 100,
     }),
   ]);
 
-  if (!member || !currentUser) redirect("/dashboard");
+  if (!member) redirect("/dashboard");
 
-  const plan = currentUser.plan;
-  // Check plan gate for timeline/Gantt based on user plan
+  // Workspace plan limits always follow the workspace owner's plan, never the viewer's plan.
+  const plan = member.workspace.owner.plan;
   const limit = checkPlanLimit(
     { plan, currentAiCredits: 0, currentMemberCount: 0, currentDocumentCount: 0, currentWorkspaceCount: 0 },
     "timeline_gantt"

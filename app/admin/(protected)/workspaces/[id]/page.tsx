@@ -128,7 +128,7 @@ export default async function WorkspaceDetailPage({
             <div className="flex items-center gap-2 mb-1">
               <h1 className="text-xl font-bold text-ink">{workspace.name}</h1>
               <Link
-                href={`/workspace/${workspace.id}`}
+                href={`/workspace/${workspace.id}/workspace`}
                 target="_blank"
                 className="text-muted hover:text-blue transition-colors cursor-pointer"
                 aria-label="Open workspace"

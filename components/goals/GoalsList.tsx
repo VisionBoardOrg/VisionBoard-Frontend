@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
+import { motion } from "motion/react";
+import { MOTION_SPRING } from "@/lib/motion";
 import {
   Target,
   Plus,
@@ -363,6 +365,7 @@ export function GoalsList({
                 }}
                 type="button"
                 role="tab"
+                data-pill-tab=""
                 aria-selected={isActive}
                 aria-controls="goals-tabpanel"
                 tabIndex={isActive ? 0 : -1}
@@ -371,15 +374,23 @@ export function GoalsList({
                   tabRefs.current[idx]?.scrollIntoView({ block: "nearest", inline: "nearest" });
                 }}
                 onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold capitalize whitespace-nowrap transition-colors cursor-pointer ${
+                className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold capitalize whitespace-nowrap transition-colors cursor-pointer ${
                   isActive
-                    ? "bg-blue text-white"
+                    ? "text-white"
                     : "bg-white border border-border text-slate hover:bg-offwhite"
                 }`}
               >
-                <span>{s}</span>
+                {isActive && (
+                  <motion.span
+                    layoutId="goals-filter-active-pill"
+                    transition={MOTION_SPRING.snappy}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-lg bg-blue shadow-xs"
+                  />
+                )}
+                <span className="relative z-10">{s}</span>
                 <span
-                  className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full ${
+                  className={`relative z-10 text-[10px] font-bold px-1.5 py-0.2 rounded-full ${
                     isActive ? "bg-white/20 text-white" : "bg-offwhite text-muted"
                   }`}
                 >

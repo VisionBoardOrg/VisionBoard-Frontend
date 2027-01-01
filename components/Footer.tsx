@@ -77,6 +77,11 @@ export default function Footer() {
                   Pricing
                 </Link>
               </li>
+              <li>
+                <Link href="/changelog" className="hover:text-white hover:underline transition-colors">
+                  Changelog
+                </Link>
+              </li>
             </ul>
           </div>
 

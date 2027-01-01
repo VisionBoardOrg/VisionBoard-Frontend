@@ -37,10 +37,30 @@ export function PMDashboard({ workspace, userName }: PMDashboardProps) {
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <KPICard label="Active Goals" value={workspace._count.goals} icon={Target} />
-        <KPICard label="Avg Goal Health" value={goals.length > 0 ? `${avgHealth}/100` : "—"} icon={HeartPulse} />
-        <KPICard label="Team Members" value={workspace._count.members} icon={Users} />
-        <KPICard label="Connected Docs" value={workspace._count.documents} icon={FileText} />
+        <KPICard
+          label="Active Goals"
+          value={workspace._count.goals}
+          icon={Target}
+          href={`/workspace/${workspace.id}/goals`}
+        />
+        <KPICard
+          label="Avg Goal Health"
+          value={goals.length > 0 ? `${avgHealth}/100` : "—"}
+          icon={HeartPulse}
+          href={`/workspace/${workspace.id}/roadmap`}
+        />
+        <KPICard
+          label="Team Members"
+          value={workspace._count.members}
+          icon={Users}
+          href={`/workspace/${workspace.id}/settings`}
+        />
+        <KPICard
+          label="Connected Docs"
+          value={workspace._count.documents}
+          icon={FileText}
+          href={`/workspace/${workspace.id}/docs`}
+        />
       </div>
 
       {goals.length === 0 ? (
@@ -88,15 +108,21 @@ export function PMDashboard({ workspace, userName }: PMDashboardProps) {
           <div className="bg-white rounded-2xl border border-border p-6 flex flex-col justify-between">
             <div>
               <h3 className="font-semibold text-ink mb-4">Milestone Progress</h3>
-              <div className="space-y-3">
+              <div className="space-y-2">
                 {goals.slice(0, 4).map((g) => {
                   const total = g.milestones.length;
                   const done = g.milestones.filter((m) => m.status === "completed").length;
                   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
                   return (
-                    <div key={g.id}>
+                    <Link
+                      key={g.id}
+                      href={`/workspace/${workspace.id}/goals/${g.id}`}
+                      className="block rounded-xl -mx-2 px-2 py-1.5 hover:bg-offwhite transition-colors group"
+                    >
                       <div className="flex items-center justify-between gap-2 text-xs mb-1">
-                        <span className="text-slate truncate">{g.title}</span>
+                        <span className="text-slate group-hover:text-blue font-medium truncate transition-colors">
+                          {g.title}
+                        </span>
                         <span className="text-muted shrink-0">
                           {done}/{total} milestones ({pct}%)
                         </span>
@@ -104,7 +130,7 @@ export function PMDashboard({ workspace, userName }: PMDashboardProps) {
                       <div className="h-1.5 bg-border rounded-full overflow-hidden">
                         <div className="h-full bg-blue rounded-full transition-all" style={{ width: `${pct}%` }} />
                       </div>
-                    </div>
+                    </Link>
                   );
                 })}
               </div>
@@ -124,15 +150,28 @@ export function PMDashboard({ workspace, userName }: PMDashboardProps) {
   );
 }
 
-function KPICard({ label, value, icon: Icon }: { label: string; value: string | number; icon: React.ElementType }) {
+function KPICard({
+  label,
+  value,
+  icon: Icon,
+  href,
+}: {
+  label: string;
+  value: string | number;
+  icon: React.ElementType;
+  href: string;
+}) {
   return (
-    <div className="bg-white rounded-2xl border border-border p-5">
-      <div className="w-9 h-9 rounded-xl bg-blue/10 text-blue flex items-center justify-center mb-3">
+    <Link
+      href={href}
+      className="block bg-white rounded-2xl border border-border p-5 hover:border-blue/40 hover:shadow-xs transition-all group"
+    >
+      <div className="w-9 h-9 rounded-xl bg-blue/10 text-blue flex items-center justify-center mb-3 group-hover:bg-blue group-hover:text-white transition-colors">
         <Icon size={18} aria-hidden="true" />
       </div>
       <div className="text-2xl font-bold text-ink">{value}</div>
-      <div className="text-xs text-muted mt-0.5">{label}</div>
-    </div>
+      <div className="text-xs text-muted group-hover:text-blue mt-0.5 transition-colors">{label}</div>
+    </Link>
   );
 }
 

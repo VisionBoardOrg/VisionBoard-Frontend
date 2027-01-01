@@ -3,6 +3,8 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { Bell, CheckCheck, Trash2, AtSign, ListTodo, ShieldAlert, Sparkles, AlertCircle, RefreshCw, Settings } from "lucide-react";
+import { motion } from "motion/react";
+import { MOTION_SPRING } from "@/lib/motion";
 import { useNotifications, type NotificationCategory } from "@/hooks/useNotifications";
 import { useConfirm } from "@/context/ConfirmContext";
 import { NotificationItem } from "./NotificationItem";
@@ -239,6 +241,7 @@ export function NotificationBell({ workspaceId }: NotificationBellProps) {
                   }}
                   type="button"
                   role="tab"
+                  data-pill-tab=""
                   id={`notif-tab-${tab.id}`}
                   aria-selected={isActive}
                   tabIndex={isActive ? 0 : -1}
@@ -247,14 +250,22 @@ export function NotificationBell({ workspaceId }: NotificationBellProps) {
                     tabRefs.current[idx]?.scrollIntoView({ block: "nearest", inline: "nearest" });
                   }}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                  className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                     isActive
-                      ? "bg-white text-blue shadow-2xs border border-border"
+                      ? "text-blue"
                       : "text-slate hover:text-ink hover:bg-white/60"
                   }`}
                 >
-                  <Icon size={13} className={isActive ? "text-blue" : "text-slate-400"} aria-hidden="true" />
-                  <span>{tab.label}</span>
+                  {isActive && (
+                    <motion.span
+                      layoutId="notif-tab-active-pill"
+                      transition={MOTION_SPRING.snappy}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-lg bg-white shadow-2xs border border-border"
+                    />
+                  )}
+                  <Icon size={13} className={`relative z-10 ${isActive ? "text-blue" : "text-slate-400"}`} aria-hidden="true" />
+                  <span className="relative z-10">{tab.label}</span>
                 </button>
               );
             })}

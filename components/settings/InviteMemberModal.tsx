@@ -4,6 +4,8 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { UserPlus, X, Loader2, CheckCircle2, AlertCircle, Copy, Check } from "lucide-react";
+import { motion } from "motion/react";
+import { MOTION_SPRING } from "@/lib/motion";
 import { useModalA11y } from "@/hooks/useModalA11y";
 import { useClipboard } from "@/hooks/useClipboard";
 import { ROLE_LABELS } from "@/lib/roles";
@@ -224,29 +226,42 @@ export function InviteMemberModal({ workspaceId, currentMemberCount, memberLimit
                       Role
                     </legend>
                     <div className="space-y-2">
-                      {ROLES.map((r) => (
-                        <label
-                          key={r.value}
-                          className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-all ${
-                            role === r.value
-                              ? "border-blue bg-blue-faint/50 ring-1 ring-blue"
-                              : "border-border hover:border-slate/30 bg-white"
-                          }`}
-                        >
-                          <input
-                            type="radio"
-                            name="role"
-                            value={r.value}
-                            checked={role === r.value}
-                            onChange={(e) => setRole(e.target.value)}
-                            className="mt-0.5 text-blue focus:ring-blue"
-                          />
-                          <div>
-                            <div className="text-xs font-semibold text-ink">{r.label}</div>
-                            <div className="text-[11px] text-muted">{r.description}</div>
-                          </div>
-                        </label>
-                      ))}
+                      {ROLES.map((r) => {
+                        const selected = role === r.value;
+                        return (
+                          <motion.label
+                            key={r.value}
+                            whileTap={{ scale: 0.985 }}
+                            transition={MOTION_SPRING.snappy}
+                            className={`relative flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
+                              selected
+                                ? "border-blue bg-blue-faint/50"
+                                : "border-border hover:border-slate/30 bg-white"
+                            }`}
+                          >
+                            {selected && (
+                              <motion.span
+                                layoutId="invite-role-highlight"
+                                transition={MOTION_SPRING.snappy}
+                                aria-hidden="true"
+                                className="absolute inset-0 rounded-xl ring-1 ring-blue bg-blue-faint/40 pointer-events-none"
+                              />
+                            )}
+                            <input
+                              type="radio"
+                              name="role"
+                              value={r.value}
+                              checked={selected}
+                              onChange={(e) => setRole(e.target.value)}
+                              className="relative z-10 mt-0.5 text-blue focus:ring-blue"
+                            />
+                            <div className="relative z-10">
+                              <div className="text-xs font-semibold text-ink">{r.label}</div>
+                              <div className="text-[11px] text-muted">{r.description}</div>
+                            </div>
+                          </motion.label>
+                        );
+                      })}
                     </div>
                   </fieldset>
 
