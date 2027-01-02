@@ -19,7 +19,7 @@
     "@dnd-kit/sortable": "10.0.0",
     "@dnd-kit/utilities": "3.2.2",
     "@mcp-b/webmcp-polyfill": "5.1.0",
-    "@modelcontextprotocol/sdk": "1.12.1",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@prisma/client": "5.22.0",
     "@stripe/stripe-js": "5.8.0",
     "@tiptap/extension-image": "3.29.2",
